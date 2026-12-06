@@ -1,7 +1,10 @@
+import { openQuickLaunch } from "../quickLaunchBus";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { m, type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
+import { toggleOverview } from "./projectOverviewNavigation";
+import { isMobileViewport } from "./ui/sidebar";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
 
@@ -73,6 +76,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  LayoutDashboardIcon,
   MessageSquareDashedIcon,
   LinkIcon,
   MessageSquareIcon,
@@ -283,6 +287,7 @@ import { openGuestShareDialog } from "./chat/guestShareDialogState";
 import { openUseInAnotherApp } from "./mcp/UseInAnotherAppDialog";
 import { ProjectContentSearchDialog } from "./search/ProjectContentSearchDialog";
 import { primaryServerKeybindingsAtom } from "../state/server";
+import { overviewShortcutLabelAtom } from "../state/overviewKeybindings";
 import { resolveShortcutCommand, threadJumpIndexFromCommand } from "../keybindings";
 import { CommandDialog, CommandDialogPopup, CommandFooterAction } from "./ui/command";
 import { Button } from "./ui/button";
@@ -581,6 +586,7 @@ function OpenCommandPaletteDialog(props: {
   // Exclude subagents, delegated tasks, side chats, workflow steps, and departed copies so opening a project lands on a top-level thread.
   const threads = filterSearchableThreads(useVisibleThreadShells());
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const overviewShortcutLabel = useAtomValue(overviewShortcutLabelAtom);
   const providersByEnvironment = useEnvironmentProviders();
   const { changeThemeItem, changeAppearanceItem, themeEditorItem } = useCommandPaletteThemeItems();
   const portForwardItem = useCommandPalettePortForwardItem({
@@ -849,6 +855,11 @@ function OpenCommandPaletteDialog(props: {
     activeThread?.environmentId ?? activeDraftThread?.environmentId ?? null;
   const currentProjectId = activeThread?.projectId ?? activeDraftThread?.projectId ?? null;
   const scratchTargetEnvironmentId = scratchEnvironmentId(currentProjectEnvironmentId);
+  const startWithoutProject = async () => {
+    if (!isMobileViewport()) openQuickLaunch({ projectKey: null });
+    else if (scratchTargetEnvironmentId !== null)
+      await startScratchThread(scratchTargetEnvironmentId);
+  };
   const supportsTriage = (environmentId: EnvironmentId | null) =>
     environments.find((environment) => environment.environmentId === environmentId)?.serverConfig
       ?.environment.capabilities.triage === true;
@@ -1501,6 +1512,15 @@ function OpenCommandPaletteDialog(props: {
     }
 
     actionItems.push({
+      kind: "action",
+      value: "action:new-thread-in-recent-project",
+      searchTerms: ["new thread", "draft", "recent project"],
+      title: gt`New thread in most recent project`,
+      icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+      run: () => router.navigate({ to: "/start" }),
+    });
+
+    actionItems.push({
       kind: "submenu",
       value: "action:new-thread-in",
       searchTerms: ["new thread", "project", "pick", "choose", "select"],
@@ -1511,6 +1531,16 @@ function OpenCommandPaletteDialog(props: {
     });
   }
 
+  actionItems.push({
+    kind: "action",
+    value: "action:quick-launch",
+    searchTerms: ["new thread", "chat", "create", "draft"],
+    title: gt`New thread`,
+    icon: <SquarePenIcon className={ITEM_ICON_CLASS} />,
+    shortcutCommand: "chat.new",
+    run: async () => openQuickLaunch(),
+  });
+
   if (scratchTargetEnvironmentId !== null) {
     actionItems.push({
       kind: "action",
@@ -1519,7 +1549,7 @@ function OpenCommandPaletteDialog(props: {
       title: gt`New thread without a project`,
       icon: <MessageSquareDashedIcon className={ITEM_ICON_CLASS} />,
       shortcutCommand: "chat.newWithoutProject",
-      run: () => startScratchThread(scratchTargetEnvironmentId),
+      run: startWithoutProject,
     });
   }
 
@@ -1893,6 +1923,25 @@ function OpenCommandPaletteDialog(props: {
       },
     });
   }
+
+  actionItems.push({
+    kind: "action",
+    value: "action:overview",
+    searchTerms: [
+      "overview",
+      "running",
+      "waiting",
+      "projects",
+      "workbench",
+      "dashboard",
+      "machines",
+      "devices",
+    ],
+    title: gt`Toggle Overview`,
+    icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    shortcutLabel: overviewShortcutLabel,
+    run: () => toggleOverview(router),
+  });
 
   actionItems.push({
     kind: "action",
@@ -2969,13 +3018,22 @@ function OpenCommandPaletteDialog(props: {
       }
     }
     // Global new-thread handlers ignore shortcuts while the palette is open.
+    if (
+      (command === "chat.new" || (command === "chat.newWithoutProject" && !isMobileViewport())) &&
+      !event.nativeEvent.isComposing &&
+      event.keyCode !== 229
+    ) {
+      event.preventDefault();
+      event.stopPropagation();
+      setOpen(false);
+      openQuickLaunch(command === "chat.newWithoutProject" ? { projectKey: null } : undefined);
+      return;
+    }
     const isJump = threadJumpIndexFromCommand(command ?? "") !== null;
     const isNewThread =
       !event.nativeEvent.isComposing &&
       event.keyCode !== 229 &&
-      (command === "chat.new" ||
-        command === "chat.newLocal" ||
-        command === "chat.newWithoutProject");
+      (command === "chat.newLocal" || command === "chat.newWithoutProject");
     const matchingItem =
       isJump || isNewThread
         ? displayedGroups

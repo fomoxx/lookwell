@@ -2,6 +2,10 @@ import { createMemoryHistory } from "@tanstack/react-router";
 import { scopeProjectRef, scopeThreadRef } from "@t3tools/client-runtime/environment";
 import { ORCHESTRATION_V2_WS_METHODS, RunId, ThreadId, WS_METHODS } from "@t3tools/contracts";
 import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import {
+  compileResolvedKeybindingsConfig,
+  DEFAULT_RESOLVED_KEYBINDINGS,
+} from "@t3tools/shared/keybindings";
 import type * as Context from "effect/Context";
 import * as Schema from "effect/Schema";
 import * as Effect from "effect/Effect";
@@ -14,8 +18,11 @@ import { AppRoot } from "~/AppRoot";
 import "~/components/ChatView";
 import { DraftId, useComposerDraftStore } from "~/composerDraftStore";
 import { __setClientSettingsForTests } from "~/hooks/useSettings";
+import { isMacPlatform } from "~/lib/utils";
 import { getRouter } from "~/router";
 import { appAtomRegistry } from "~/rpc/atomRegistry";
+import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
+import { updateOverviewKeybinding } from "~/state/overviewKeybindings";
 import { environmentThreadDetails } from "~/state/threads";
 import {
   ENVIRONMENT_ID,
@@ -355,6 +362,96 @@ it("a file picked after the phone composer collapses still attaches", async () =
   input!.dispatchEvent(new Event("change", { bubbles: true }));
 
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
+});
+
+it("toggles Overview from the focused composer, Settings, and Usage", async () => {
+  const thread = threadWithHistory("overview-shortcut", 1);
+  using _environment = installFakeEnvironment([thread], {
+    threadFind: true,
+    keybindings: [
+      ...DEFAULT_RESOLVED_KEYBINDINGS,
+      ...compileResolvedKeybindingsConfig([
+        { command: "chat.find", key: "mod+alt+f", when: "!terminalFocus && !previewFocus" },
+      ]),
+    ],
+  });
+  using _overviewBinding = { [Symbol.dispose]: () => updateOverviewKeybinding(undefined) };
+  __setClientSettingsForTests({
+    ...DEFAULT_CLIENT_SETTINGS,
+    onboardingCompletedAt: "2026-01-01T00:00:00.000Z",
+  });
+  const pathname = `/${ENVIRONMENT_ID}/${thread.id}`;
+  const router = getRouter(createMemoryHistory({ initialEntries: [pathname] }));
+  await router.load();
+  await using screen = await render(
+    <>
+      <AppRoot router={router} />
+      <div data-terminal-owner="drawer">
+        <input aria-label="Terminal input" />
+      </div>
+    </>,
+    // AppRoot brings its own router.
+    { router: false },
+  );
+  using _commands = { [Symbol.dispose]: installChatRouteCommands(router) };
+  const editor = screen.getByTestId("composer-editor");
+  await expect.element(editor).toBeVisible();
+  const terminal = screen.getByRole("textbox", { name: "Terminal input" }).element() as HTMLElement;
+  const mac = isMacPlatform(navigator.platform);
+  const pressModKey = (element: Element, key: string) => {
+    const event = new KeyboardEvent("keydown", {
+      key,
+      metaKey: mac,
+      ctrlKey: !mac,
+      cancelable: true,
+      bubbles: true,
+    });
+    element.dispatchEvent(event);
+    return event.defaultPrevented;
+  };
+  terminal.focus();
+  expect(pressModKey(terminal, "g")).toBe(false);
+  expect(router.state.location.pathname).toBe(pathname);
+
+  await editor.click();
+  await expect.element(editor).toHaveFocus();
+  expect(pressModKey(editor.element(), "e")).toBe(true);
+  expect(router.state.location.pathname).toBe(pathname);
+
+  for (const [key, keyboard] of [
+    ["mod+f", "{ControlOrMeta>}f{/ControlOrMeta}"],
+    ["mod+alt+f", "{ControlOrMeta>}{Alt>}f{/Alt}{/ControlOrMeta}"],
+  ] as const) {
+    await act(() => updateOverviewKeybinding(key));
+    await editor.click();
+    await userEvent.keyboard(keyboard);
+    const find = screen.getByRole("searchbox", { name: "Find in thread" });
+    await expect.element(find).toHaveFocus();
+    expect(router.state.location.pathname).toBe(pathname);
+    await userEvent.keyboard("{Escape}");
+    await expect.element(find).not.toBeInTheDocument();
+  }
+  await act(() => updateOverviewKeybinding(undefined));
+  await editor.click();
+  expect(pressModKey(editor.element(), "g")).toBe(true);
+  await expect
+    .element(screen.getByRole("heading", { name: "Overview", exact: true }))
+    .toBeVisible();
+  await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+  await expect.element(editor).toBeVisible();
+  expect(router.state.location.pathname).toBe(pathname);
+
+  for (const href of ["/settings/general", "/usage"]) {
+    await act(() => router.navigate({ href }));
+    expect(router.state.location.pathname).toBe(href);
+    await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+    await expect
+      .element(screen.getByRole("heading", { name: "Overview", exact: true }))
+      .toBeVisible();
+    await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
+    await expect.element(editor).toBeVisible();
+    expect(router.state.location.pathname).toBe(pathname);
+  }
 });
 
 it("a stashed prompt ending in a file chip restores with the chip", async () => {

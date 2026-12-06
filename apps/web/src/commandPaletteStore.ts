@@ -55,6 +55,13 @@ export function getCommandPaletteOpener(): HTMLElement | null {
   return returnFocus.element;
 }
 
+/** Give the next dialog the palette's opener and cancel the palette's own return focus. */
+export function takeCommandPaletteOpener(): HTMLElement | null {
+  const opener = getCommandPaletteOpener();
+  returnFocus = null;
+  return opener;
+}
+
 // The palette is only mounted on app-shell routes (not /pair, sign-in or
 // landings), so its shortcuts must stay inert elsewhere.
 let mountedPalettes = 0;

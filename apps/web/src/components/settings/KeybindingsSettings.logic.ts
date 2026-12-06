@@ -19,6 +19,7 @@ import { msg, type Msg } from "gt-react";
 import { m, type MessageResolver } from "../../i18n/messages";
 import {
   formatShortcutLabel,
+  keybindingWhenOverlaps,
   shortcutConflictKey,
   shortcutForContext,
   shortcutKeyFromEvent,
@@ -224,13 +225,6 @@ function keybindingRowId(command: KeybindingCommand, key: string, when: string):
   return `${command}\u0000${key}\u0000${when}`;
 }
 
-function conflictsWithWhen(leftWhen: string, rightWhen: string): boolean {
-  if (leftWhen === "false" || rightWhen === "false") return false;
-  // An empty condition and "true" are both always active.
-  const always = (when: string) => when.length === 0 || when === "true";
-  return always(leftWhen) || always(rightWhen) || leftWhen === rightWhen;
-}
-
 export function keybindingConflictLabels(
   rows: ReadonlyArray<KeybindingRow>,
   input: { readonly rowId: string; readonly key: string; readonly when: string },
@@ -240,6 +234,9 @@ export function keybindingConflictLabels(
   if (input.key.trim().length === 0) return [];
   const shortcut = parseKeybindingShortcut(input.key);
   if (!shortcut) return [];
+  const when = input.when.trim();
+  const whenAst = when ? parseKeybindingWhenExpression(when) : undefined;
+  if (whenAst === null) return [];
   // Compare resolved chords so mod+k and ctrl+k collide where mod is Ctrl.
   const conflictKey = shortcutConflictKey(shortcut, platform);
   const conflicts: Array<string> = [];
@@ -247,7 +244,7 @@ export function keybindingConflictLabels(
     if (
       candidate.id !== input.rowId &&
       shortcutConflictKey(candidate.binding.shortcut, platform) === conflictKey &&
-      conflictsWithWhen(candidate.when, input.when)
+      keybindingWhenOverlaps(whenAst, candidate.binding.whenAst, platform)
     ) {
       conflicts.push(commandLabel(candidate.command, resolve));
     }
@@ -392,7 +389,7 @@ export function buildKeybindingRows(
 }
 
 // Labels and queries can arrive decomposed (macOS input, pasted text), so "é" must match "e\u0301".
-function matchesSearchQuery(text: string, query: string): boolean {
+export function matchesSearchQuery(text: string, query: string): boolean {
   return text.normalize("NFC").toLowerCase().includes(query.trim().normalize("NFC").toLowerCase());
 }
 

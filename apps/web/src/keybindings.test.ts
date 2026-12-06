@@ -24,6 +24,8 @@ import {
   terminalNavigationShortcutData,
   type ShortcutEventLike,
 } from "./keybindings";
+import { appAtomRegistry } from "./rpc/atomRegistry";
+import { matchesOverviewShortcut, overviewKeybindingAtom } from "./state/overviewKeybindings";
 
 function event(overrides: Partial<ShortcutEventLike> = {}): ShortcutEventLike {
   return {
@@ -53,6 +55,23 @@ describe("terminal word navigation", () => {
       "\u001bf",
     );
   });
+});
+
+it.each([
+  ["MacIntel", { metaKey: true }, "⌘G"],
+  ["Linux x86_64", { ctrlKey: true }, "Ctrl+G"],
+] as const)("toggles Overview outside terminals on %s", (platform, modifier, label) => {
+  const shortcut = event({ key: "g", ...modifier });
+  const binding = appAtomRegistry.get(overviewKeybindingAtom);
+  assert.isTrue(matchesOverviewShortcut(shortcut, binding, platform, false));
+  assert.isFalse(matchesOverviewShortcut(shortcut, binding, platform, true));
+  assert.equal(binding.shortcut && formatShortcutLabel(binding.shortcut, platform), label);
+  assert.equal(
+    resolveShortcutCommand(shortcut, DEFAULT_RESOLVED_KEYBINDINGS, {
+      platform,
+    }),
+    null,
+  );
 });
 
 function modShortcut(

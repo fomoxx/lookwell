@@ -5,6 +5,8 @@ import {
   markThreadUnread,
   markThreadVisited,
   parsePersistedState,
+  legacyProjectCwdPreferenceKey,
+  resolveProjectExpanded,
   PERSISTED_STATE_KEY,
   type PersistedUiState,
   persistState,
@@ -64,7 +66,7 @@ describe("uiStateStore pure functions", () => {
 
 describe("parsePersistedState", () => {
   it("hydrates raw UI-owned state without server entities", () => {
-    const parsed = parsePersistedState({
+    const stored = {
       projectExpandedById: {
         logical: false,
         invalid: "no" as unknown as boolean,
@@ -75,7 +77,8 @@ describe("parsePersistedState", () => {
         invalid: "not-a-date",
       },
       defaultAdvertisedEndpointKey: "desktop-core:lan:http",
-    });
+    };
+    const parsed = parsePersistedState(stored);
 
     expect(parsed).toEqual({
       projectExpandedById: {
@@ -158,5 +161,20 @@ describe("uiStateStore persistence", () => {
     expect(parsePersistedState(persisted)).toEqual({
       ...state,
     });
+  });
+
+  it("keeps legacy projects omitted from the expanded list collapsed across a save and reload", () => {
+    const projectAKey = legacyProjectCwdPreferenceKey("/repo/a");
+    const projectBKey = legacyProjectCwdPreferenceKey("/repo/b");
+    const migrated = parsePersistedState({ expandedProjectCwds: ["/repo/a"] });
+    expect(resolveProjectExpanded(migrated.projectExpandedById, [projectBKey])).toBe(false);
+
+    persistState({ ...migrated, pullRequestMergeMethod: "squash" });
+    const reloaded = parsePersistedState(
+      JSON.parse(localStorageStub.getItem(PERSISTED_STATE_KEY) ?? "{}") as PersistedUiState,
+    );
+
+    expect(resolveProjectExpanded(reloaded.projectExpandedById, [projectAKey])).toBe(true);
+    expect(resolveProjectExpanded(reloaded.projectExpandedById, [projectBKey])).toBe(false);
   });
 });

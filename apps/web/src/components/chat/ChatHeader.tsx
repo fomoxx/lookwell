@@ -10,13 +10,17 @@ import {
   resolveProjectDisplayTitle,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentProject } from "@t3tools/client-runtime/state/shell";
+import type {
+  EnvironmentProject,
+  EnvironmentThreadShell,
+} from "@t3tools/client-runtime/state/shell";
+import { canSnooze, effectiveSnoozed } from "@t3tools/client-runtime/state/thread-settled";
 import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, Var } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
+import { T, useGT, useMessages, Var } from "gt-react";
+import { AlarmClockOffIcon, CheckIcon, ChevronDownIcon, ClockIcon, Undo2Icon } from "lucide-react";
 import {
   memo,
   useEffect,
@@ -26,18 +30,30 @@ import {
   type MouseEvent as ReactMouseEvent,
 } from "react";
 import { flushSync } from "react-dom";
-import { isTrailingDoubleClick } from "../Sidebar.logic";
+import { isTrailingDoubleClick, useSnoozeWakeClock } from "../Sidebar.logic";
+import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
+import { requestCustomSnooze } from "../CustomSnoozeDialog";
 import { Badge } from "../ui/badge";
+import { Button } from "../ui/button";
+import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
+import { useThreadActions } from "../../hooks/useThreadActions";
 import { readLocalApi } from "~/localApi";
-import { useProjects } from "../../state/entities";
+import { useProjects, useQuietThreadShell, useServerConfigs } from "../../state/entities";
 import { threadEnvironment } from "../../state/threads";
 import { canShareWithGuestAtom } from "./guestShareAvailability";
 import { useAtomValue } from "@effect/atom-react";
 import { useOrchestrationCommand } from "../../state/use-orchestration-command";
-import { readEnvironmentScope, useEnvironmentScope } from "../../state/session";
+import { primaryServerKeybindingsAtom } from "../../state/server";
+import { shortcutLabelForCommand } from "../../keybindings";
+import { settleAndAdvance } from "../../settleAndAdvance";
+import {
+  readEnvironmentScope,
+  useEnvironmentScope,
+  useEnvironmentScopeDenied,
+} from "../../state/session";
 import { ProjectFavicon } from "../ProjectFavicon";
 import {
   WorkspaceBreadcrumb,
@@ -77,6 +93,155 @@ function resolveRenameCommit(input: {
   return { action: "commit", title: trimmed };
 }
 
+function ChatHeaderTriageControls({
+  threadRef,
+  shell,
+}: {
+  threadRef: ScopedThreadRef;
+  shell: EnvironmentThreadShell;
+}) {
+  const gt = useGT();
+  const messages = useMessages();
+  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
+  const settleShortcut = shortcutLabelForCommand(
+    useAtomValue(primaryServerKeybindingsAtom),
+    "thread.settle",
+  );
+  const { settleThread, unsettleThread, snoozeThread, unsnoozeThread } = useThreadActions();
+  const [busy, setBusy] = useState(false);
+  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
+  const wakeClock = useSnoozeWakeClock([shell]);
+  const nowIso = new Date(wakeClock).toISOString();
+  const isSettled = shell.settledOverride === "settled";
+  const isSnoozed = !isSettled && effectiveSnoozed(shell, { now: nowIso });
+  const canSnoozeNow = !isSettled && !isSnoozed && canSnooze(shell, { now: nowIso });
+  const presets = snoozeMenuOpen
+    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
+      resolveSnoozePresets(new Date(), timestampFormat, threadRef.environmentId, messages)
+    : [];
+
+  const runAction = (fn: () => Promise<unknown>) => {
+    if (busy) return;
+    setBusy(true);
+    void fn().finally(() => {
+      setBusy(false);
+    });
+  };
+
+  const handleSettle = () => {
+    if (busy) return;
+    if (!settleAndAdvance(threadRef)) {
+      void runAction(() => settleThread(threadRef));
+    }
+  };
+
+  return (
+    <div className="flex shrink-0 items-center gap-1 [-webkit-app-region:no-drag]">
+      {isSettled ? (
+        <SharedTooltipTrigger
+          label={
+            settleShortcut
+              ? gt`Un-settle thread (${{ shortcut: settleShortcut }})`
+              : gt`Un-settle thread`
+          }
+          render={
+            <Button
+              variant="ghost-muted"
+              size="compact"
+              disabled={busy}
+              onClick={() => void runAction(() => unsettleThread(threadRef))}
+            />
+          }
+        >
+          <Undo2Icon aria-hidden />
+          {gt({ context: "put a thread back in the active sidebar" })`Un-settle`}
+        </SharedTooltipTrigger>
+      ) : (
+        <>
+          {isSnoozed ? (
+            <SharedTooltipTrigger
+              label={<T>Unsnooze thread</T>}
+              render={
+                <Button
+                  variant="ghost-muted"
+                  size="compact"
+                  disabled={busy}
+                  onClick={() => void runAction(() => unsnoozeThread(threadRef))}
+                />
+              }
+            >
+              <AlarmClockOffIcon aria-hidden />
+              <T>Unsnooze</T>
+            </SharedTooltipTrigger>
+          ) : canSnoozeNow ? (
+            <Menu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
+              <SharedTooltipTrigger
+                render={
+                  <MenuTrigger
+                    render={
+                      <Button
+                        variant="ghost-muted"
+                        size="icon-xs"
+                        disabled={busy}
+                        aria-label={gt`Snooze thread`}
+                      />
+                    }
+                  />
+                }
+                label={<T>Snooze thread</T>}
+              >
+                <ClockIcon aria-hidden />
+              </SharedTooltipTrigger>
+              <MenuPopup side="bottom" align="end">
+                {presets.map((preset) => (
+                  <MenuItem
+                    key={preset.id}
+                    onClick={() => {
+                      const picked = pickSnoozePreset(
+                        presets,
+                        preset.id,
+                        timestampFormat,
+                        threadRef.environmentId,
+                      );
+                      if (picked)
+                        void runAction(() => snoozeThread(threadRef, picked.snoozedUntil));
+                    }}
+                  >
+                    {preset.label}
+                    <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
+                  </MenuItem>
+                ))}
+                {presets.length > 0 ? <MenuSeparator /> : null}
+                <MenuItem
+                  onClick={async () => {
+                    const choice = await requestCustomSnooze();
+                    if (choice) void runAction(() => snoozeThread(threadRef, choice.snoozedUntil));
+                  }}
+                >
+                  <T>Custom…</T>
+                </MenuItem>
+              </MenuPopup>
+            </Menu>
+          ) : null}
+          <SharedTooltipTrigger
+            label={
+              settleShortcut
+                ? gt`Settle thread (${{ shortcut: settleShortcut }})`
+                : gt`Settle thread`
+            }
+            render={
+              <Button variant="ghost-muted" size="compact" disabled={busy} onClick={handleSettle} />
+            }
+          >
+            <CheckIcon aria-hidden />
+            <T>Settle</T>
+          </SharedTooltipTrigger>
+        </>
+      )}
+    </div>
+  );
+}
+
 export const ChatHeader = memo(function ChatHeader({
   activeThreadEnvironmentId,
   activeThreadId,
@@ -108,6 +273,13 @@ export const ChatHeader = memo(function ChatHeader({
     activeThreadEnvironmentId,
     AuthOrchestrationOperateScope,
   );
+  const canTriageThread = !useEnvironmentScopeDenied(
+    activeThreadEnvironmentId,
+    AuthOrchestrationOperateScope,
+  );
+  const shell = useQuietThreadShell(isServerThread ? activeThreadRef : null);
+  const serverConfigs = useServerConfigs();
+  const supportsSettlement = serverConfigs.has(activeThreadEnvironmentId);
   const canShareWithGuest = useAtomValue(canShareWithGuestAtom(activeThreadEnvironmentId));
   const updateThreadMetadata = useOrchestrationCommand(threadEnvironment.updateMetadata, {
     reportFailure: false,
@@ -165,7 +337,7 @@ export const ChatHeader = memo(function ChatHeader({
       stopObserving();
     };
   }, [
-    // Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
+    // oxlint-disable-next-line react/exhaustive-effect-dependencies -- Title, font and rename changes resize the breadcrumb text without resizing the list, so it re-measures.
     activeProjectName,
     activeThreadTitle,
     parentThreadLink,
@@ -427,7 +599,14 @@ export const ChatHeader = memo(function ChatHeader({
           ) : null}
         </WorkspaceBreadcrumbItem>
       </WorkspaceBreadcrumb>
-      {isServerThread ? <GuestShareIndicator threadRef={activeThreadRef} /> : null}
+      {isServerThread ? (
+        <>
+          <GuestShareIndicator threadRef={activeThreadRef} />
+          {shell !== null && supportsSettlement && canTriageThread ? (
+            <ChatHeaderTriageControls threadRef={activeThreadRef} shell={shell} />
+          ) : null}
+        </>
+      ) : null}
     </div>
   );
 });

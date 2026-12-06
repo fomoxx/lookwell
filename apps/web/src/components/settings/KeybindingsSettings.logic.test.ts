@@ -246,8 +246,9 @@ describe("KeybindingsSettings.logic", () => {
           shiftKey: false,
         },
         whenAst: {
-          type: "not",
-          node: { type: "identifier", name: "terminalFocus" },
+          type: "and",
+          left: { type: "not", node: { type: "identifier", name: "terminalFocus" } },
+          right: { type: "not", node: { type: "identifier", name: "previewFocus" } },
         },
       },
     ] satisfies ResolvedKeybindingsConfig);
@@ -267,5 +268,12 @@ describe("KeybindingsSettings.logic", () => {
         when: "",
       }),
     ).toEqual(["Chat: New Local"]);
+    expect(
+      keybindingConflictLabels(rows, {
+        rowId: "overview.toggle",
+        key: "mod+n",
+        when: "terminalFocus || previewFocus",
+      }),
+    ).toEqual(["Chat: New"]);
   });
 });

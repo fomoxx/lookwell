@@ -94,7 +94,13 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from "react";
-import { type AnyRouter, type HistoryState, useMatches, useRouter } from "@tanstack/react-router";
+import {
+  type AnyRouter,
+  type HistoryState,
+  useLocation,
+  useMatches,
+  useRouter,
+} from "@tanstack/react-router";
 
 import {
   isAtomCommandInterrupted,
@@ -127,6 +133,7 @@ import {
   buildSidebarProjectPickerEntries,
   projectGroupsSpanEnvironments,
   resolveSidebarProjectScopeKeys,
+  resolveSidebarScopedProjectGroups,
   getSidebarProjectSettingsKey,
   type SidebarProjectSnapshot,
 } from "../sidebarProjectGrouping";
@@ -144,6 +151,8 @@ import { useHandleNewThread } from "../hooks/useHandleNewThread";
 import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { useProjectPin } from "../hooks/useProjectGroupUpdate";
 import { useSidebarProjectGroups } from "../hooks/useSidebarProjectGroups";
+import { isQuickLaunchOpen } from "../quickLaunchBus";
+import { useSidebarOverview } from "../hooks/useSidebarOverview";
 import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { registerSettleAndAdvance } from "../settleAndAdvance";
 import { resolveThreadActionProjectRef, startNewThreadFromContext } from "../lib/chatThreadActions";
@@ -948,6 +957,8 @@ function readRouteThreadKey(router: AnyRouter): string | null {
 export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReveal }) {
   const gt = useGT();
   const messages = useMessages();
+  const { tabs, groups: overviewGroups } = useSidebarOverview();
+  const waitingByProject = new Map(tabs.map((tab) => [tab.group.projectKey, tab.waitingCount]));
   const {
     projects,
     serverConfigs,
@@ -1144,8 +1155,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     settings: projectGroupingSettings,
     canClearMissingScope: allProjectSnapshotsReady && allProjectConfigsReady,
   }).filter((key) => !archivedProjectKeys.has(key));
-  const chosenProjectGroups = scopeGroups.filter((project) =>
-    chosenProjectScopeKeys.includes(project.projectKey),
+  const chosenProjectGroups = resolveSidebarScopedProjectGroups(
+    scopeGroups,
+    chosenProjectScopeKeys,
   );
   const chosenScopeProjectKeys =
     chosenProjectGroups.length === 0
@@ -1175,6 +1187,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // The open draft's first send names its thread in place; a finalized draft reached by
   // navigation resolves through its redirect instead, and still reveals.
   const routeKeyInPlace = routeDraftThread?.promotedTo != null;
+  const preserveProjectScope = useLocation({
+    select: (location) => location.state.preserveSidebarProjectScope === true,
+  });
   // An unsent draft or a utility page such as Pull Requests lists no row but is
   // still a route, so returning to the previous thread counts as a new route;
   // null is left for Settings' gap.
@@ -1195,6 +1210,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     routeKey: routeRevealKey,
     routeKeyInPlace,
     isSearching: isSearchingThreads,
+    preserveProjectScope,
     scopedProjectKeys: chosenScopeProjectKeys,
     delegatedUnderParent,
     // An unsent draft's key names no thread, so it never scans the list.
@@ -1221,6 +1237,16 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     clearSelection();
     setPersistedProjectScopeKeys([]);
   }, [clearSelection, revealWidensScope, setPersistedProjectScopeKeys]);
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- resets the sidebar viewport after a project tab changes the shared scope
+  useEffect(
+    () =>
+      useUiStateStore.subscribe((state, previous) => {
+        if (state.sidebarProjectScopeKeys !== previous.sidebarProjectScopeKeys) {
+          scrollSidebarToTop(sidebarContentRef.current);
+        }
+      }),
+    [],
+  );
   const revealActiveRow = useActiveRowReveal(routeReveal, routeRevealKey, routeKeyInPlace);
   const [departingThreadKey, setDepartingThreadKey] = useState<string | null>(null);
   if (departingThreadKey !== null && departingThreadKey !== routeThreadKey) {
@@ -1437,7 +1463,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
     folderGroups: boringSidebarEnabled
       ? scopedProjectGroups.length === 0
         ? // An archived project keeps a folder for its active threads, below the rest.
-          [...scopeGroups, ...projectGroups.filter((project) => project.archived)]
+          [
+            ...overviewGroups.filter((project) => !project.archived),
+            ...projectGroups.filter((project) => project.archived),
+          ]
         : scopedProjectGroups
       : null,
     keepEmptyFolders: (group) =>
@@ -2538,7 +2567,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
               : []),
             {
               id: "settle",
-              label: gt`Settle (${{ count: settlingThreads.length }})`,
+              label: gt({
+                context: "move threads out of the active sidebar",
+              })`Settle (${{ count: settlingThreads.length }})`,
               disabled: settlingThreads.length === 0 || !canOperateThreads(settlingThreads, true),
             },
             ...(canSnoozeSelection
@@ -2847,6 +2878,10 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const isSettled = settledThreadKeysRef.current.has(threadKey);
         const isSnoozed = snoozedThreadKeysRef.current.has(threadKey);
         const isPinned = thread.pinnedAt != null;
+        const canOperate = readEnvironmentScope(
+          threadRef.environmentId,
+          AuthOrchestrationOperateScope,
+        );
         const snoozePresets = resolveSnoozePresets(
           new Date(),
           timestampFormat,
@@ -2863,10 +2898,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
         const clicked = await settlePromise(() =>
           api.contextMenu.show(
             buildThreadActionMenuItems({
-              canOperate: readEnvironmentScope(
-                threadRef.environmentId,
-                AuthOrchestrationOperateScope,
-              ),
+              canOperate,
               canTriage: threadTriagePermitted(threadRef.environmentId),
               branch: thread.branch ?? null,
               // An archived project is not a filter choice.
@@ -3142,7 +3174,13 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- subscribes to window keydown for thread navigation shortcuts using the current thread list
   useEffect(() => {
     const onWindowKeyDown = (event: KeyboardEvent, capture: boolean) => {
-      if (event.defaultPrevented || event.repeat || isCommandPaletteOpen() || isModelPickerOpen()) {
+      if (
+        event.defaultPrevented ||
+        event.repeat ||
+        isCommandPaletteOpen() ||
+        isQuickLaunchOpen() ||
+        isModelPickerOpen()
+      ) {
         return;
       }
       if (isInsideKeybindingCapture(event.target)) return;
@@ -3835,6 +3873,7 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               group={folder.group}
                               collapsed={folder.collapsed}
                               hiddenThreads={folder.hiddenThreads}
+                              waitingCount={waitingByProject.get(folder.group.projectKey) ?? 0}
                               onToggle={toggleProjectFolder}
                               onNewThread={startThreadInProjectFolder}
                               onContextMenu={handleProjectFolderContextMenu}
@@ -3957,7 +3996,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                               className={cn(
                                 workingThreads.length + snoozedThreads.length === 0 && "mt-auto",
                               )}
-                              label={gt({ context: "sidebar section" })`Settled`}
+                              label={gt({
+                                context: "sidebar section for threads moved out of Active",
+                              })`Settled`}
                               count={settledCount}
                               dragging={from !== null}
                               isDropTarget={dragTargetSection === "settled"}
@@ -3973,7 +4014,9 @@ export default function Sidebar({ routeReveal }: { routeReveal: SidebarRouteReve
                             <SidebarSectionPlaceholder
                               key="settled-placeholder"
                               marker="settled-placeholder"
-                              label={gt({ context: "sidebar section" })`Settled`}
+                              label={gt({
+                                context: "sidebar section for threads moved out of Active",
+                              })`Settled`}
                               showHint={
                                 from !== null &&
                                 (renderedSettledThreads.length === 0 ||

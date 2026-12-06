@@ -1,3 +1,4 @@
+import { useAtomValue } from "@effect/atom-react";
 import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { m as resolveMessage } from "~/i18n/messages";
 import { useEnvironmentScope } from "../../state/session";
@@ -36,6 +37,7 @@ import {
 } from "@t3tools/contracts";
 import {
   mergeWithDefaultKeybindings,
+  parseKeybindingShortcut,
   parseKeybindingWhenExpression,
 } from "@t3tools/shared/keybindings";
 import {
@@ -47,7 +49,15 @@ import { isElectron } from "../../env";
 import { useOpenInPreferredEditor } from "../../editorPreferences";
 import { formatShortcutKeyParts, formatShortcutLabel } from "../../keybindings";
 import { cn } from "../../lib/utils";
-import { serverEnvironment } from "../../state/server";
+import {
+  OVERVIEW_COMMAND,
+  OVERVIEW_DEFAULT_KEY,
+  type OverviewKeybinding,
+  overviewKeybindingAtom,
+  overviewShortcutConflicts,
+  updateOverviewKeybinding,
+} from "../../state/overviewKeybindings";
+import { primaryServerKeybindingsAtom, serverEnvironment } from "../../state/server";
 import { useSettingsScope } from "./SettingsScopeContext";
 import { useClientSettings } from "../../hooks/useSettings";
 import { Badge } from "../ui/badge";
@@ -89,6 +99,7 @@ import {
   isKnownWhenVariable,
   keybindingConflictLabels,
   keybindingFromKeyboardEvent,
+  matchesSearchQuery,
   parseWhenExpressionDraft,
   groupKeybindingRows,
   type KeybindingCommandOption,
@@ -96,6 +107,7 @@ import {
   type KeybindingRow,
   type WhenVariableOption,
   unknownWhenVariables,
+  shortcutToKeybindingInput,
   whenAstToExpression,
   whenNodeRemoveLabel,
 } from "./KeybindingsSettings.logic";
@@ -274,7 +286,13 @@ function UnknownWhenVariableWarning({
   );
 }
 
-function KeybindingConflictWarning({ labels }: { labels: ReadonlyArray<string> }) {
+function KeybindingConflictWarning({
+  labels,
+  blocking = false,
+}: {
+  labels: ReadonlyArray<string>;
+  blocking?: boolean;
+}) {
   const gt = useGT();
   if (labels.length === 0) return null;
   const description =
@@ -286,7 +304,10 @@ function KeybindingConflictWarning({ labels }: { labels: ReadonlyArray<string> }
 
   return (
     <WarningTooltipIcon label={description}>
-      {description} <T>The most recent matching binding wins when both conditions can apply.</T>
+      {description}{" "}
+      {blocking ? null : (
+        <T>The most recent matching binding wins when both conditions can apply.</T>
+      )}
     </WarningTooltipIcon>
   );
 }
@@ -1503,6 +1524,128 @@ function keybindingAnchorIds(rows: ReturnType<typeof buildKeybindingRows>) {
   return ids;
 }
 
+function OverviewKeybindingRow({
+  label,
+  binding: { shortcut, customized },
+}: {
+  label: string;
+  binding: OverviewKeybinding;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const keybindings = useAtomValue(primaryServerKeybindingsAtom);
+  const projectKeybindings = useSettingsScope().connectedEnvironments.flatMap(({ serverConfig }) =>
+    serverConfig ? [serverConfig.keybindings] : [],
+  );
+  const [recording, setRecording] = useState(false);
+  const [rejectedShortcut, setRejectedShortcut] = useState<KeybindingShortcut | null>(null);
+  const editRef = useRef<HTMLButtonElement>(null);
+  const shortcutLabel = shortcut
+    ? formatShortcutLabel(shortcut)
+    : gt({ context: "keyboard shortcut with no key assigned" })`Unassigned`;
+  const checkedShortcut = rejectedShortcut ?? shortcut;
+  const conflictsFor = (candidate: KeybindingShortcut) =>
+    overviewShortcutConflicts(candidate, keybindings, navigator.platform, projectKeybindings);
+  const conflictLabels = checkedShortcut
+    ? [
+        ...new Set(conflictsFor(checkedShortcut).map(({ command }) => commandLabel(command, m))),
+      ].toSorted()
+    : [];
+
+  const saveShortcut = (key: string | undefined) => {
+    const candidate = parseKeybindingShortcut(key ?? OVERVIEW_DEFAULT_KEY);
+    if (!candidate) return false;
+    if (conflictsFor(candidate).length > 0) {
+      setRejectedShortcut(candidate);
+      return false;
+    }
+    updateOverviewKeybinding(key);
+    setRejectedShortcut(null);
+    return true;
+  };
+
+  const finishRecording = () => {
+    flushSync(() => setRecording(false));
+    editRef.current?.focus();
+  };
+  const capture = (event: KeyboardEvent<HTMLInputElement>) => {
+    if (event.key === "Tab" && !event.metaKey && !event.ctrlKey && !event.altKey) return;
+    event.preventDefault();
+    event.stopPropagation();
+    if (event.nativeEvent.isComposing || event.keyCode === 229) return;
+    if (isBareEscape(event)) {
+      setRejectedShortcut(null);
+      finishRecording();
+      return;
+    }
+    const next = keybindingFromKeyboardEvent(event.nativeEvent, navigator.platform, {
+      layoutCharacter: true,
+    });
+    if (next && saveShortcut(next)) finishRecording();
+  };
+
+  return (
+    <SettingsGroup>
+      <SettingsRow
+        devicePreference
+        id={keybindingSearchAnchorId(OVERVIEW_COMMAND)}
+        title={label}
+        description={gt`This device`}
+        control={
+          <div className="flex items-center gap-2">
+            <KeybindingConflictWarning labels={conflictLabels} blocking />
+            {recording ? (
+              <Input
+                data-keybinding-capture=""
+                autoFocus
+                readOnly
+                size="sm"
+                className="w-44"
+                aria-label={gt`Keybinding for ${{ command: label }}`}
+                placeholder={gt`Press shortcut`}
+                onBlur={() => setRecording(false)}
+                onKeyDown={capture}
+              />
+            ) : (
+              <>
+                <Button
+                  ref={editRef}
+                  variant="outline"
+                  size="sm"
+                  aria-label={gt`Edit shortcut for ${{ command: label }}: ${{ shortcut: shortcutLabel }}`}
+                  onClick={() => {
+                    setRejectedShortcut(null);
+                    setRecording(true);
+                  }}
+                >
+                  {shortcut ? <KeybindingPill shortcut={shortcut} /> : shortcutLabel}
+                </Button>
+                {shortcut ? (
+                  <Button
+                    variant="ghost"
+                    size="sm"
+                    onClick={() => {
+                      updateOverviewKeybinding(null);
+                      setRejectedShortcut(null);
+                    }}
+                  >
+                    {gt({ context: "verb, removes the key from a keyboard shortcut" })`Unassign`}
+                  </Button>
+                ) : null}
+                {customized ? (
+                  <Button variant="ghost" size="sm" onClick={() => saveShortcut(undefined)}>
+                    <T>Reset to default</T>
+                  </Button>
+                ) : null}
+              </>
+            )}
+          </div>
+        }
+      />
+    </SettingsGroup>
+  );
+}
+
 // Cache rows in a separate hook so the compiler does not rebuild them per search keystroke.
 function useKeybindingCatalog() {
   const sendShortcut = useClientSettings((settings) => settings.sendShortcut);
@@ -1553,6 +1696,12 @@ export function KeybindingsSettingsPanel() {
   }
   const whenVariables = buildWhenVariableOptions();
   const { commandOptions, allRows } = useKeybindingCatalog();
+  const overviewBinding = useAtomValue(overviewKeybindingAtom);
+  const overviewLabel = gt`Toggle Overview`;
+  const showOverviewBinding = matchesSearchQuery(
+    `${OVERVIEW_COMMAND} ${overviewLabel} ${overviewBinding.shortcut ? `${shortcutToKeybindingInput(overviewBinding.shortcut)} ${formatShortcutLabel(overviewBinding.shortcut)}` : ""}`,
+    query,
+  );
   const rows = filterKeybindingRows(allRows, query, m);
   const groups = groupKeybindingRows(rows);
   // Building every row takes a long frame, so the page opens at once and the list fills in
@@ -1593,13 +1742,13 @@ export function KeybindingsSettingsPanel() {
       )
     )
       return;
-    setSavingCommand(input.command);
     const payload: ServerUpsertKeybindingInput = {
       command: input.command,
       key: input.key.trim(),
       ...(input.when?.trim() ? { when: input.when.trim() } : {}),
       ...(input.replace ? { replace: input.replace } : {}),
     };
+    setSavingCommand(input.command);
     void (async () => {
       const results = await Promise.all(
         connectedEnvironments.map((target) =>
@@ -1734,6 +1883,10 @@ export function KeybindingsSettingsPanel() {
         </div>
       </SettingsSection>
 
+      {showOverviewBinding ? (
+        <OverviewKeybindingRow label={overviewLabel} binding={overviewBinding} />
+      ) : null}
+
       {!canWriteSettings ? (
         <p className="text-xs text-muted-foreground">
           {connectedEnvironments.length === 0
@@ -1764,7 +1917,7 @@ export function KeybindingsSettingsPanel() {
             savingCommand={savingCommand}
             {...rowActions}
           />
-        ) : (
+        ) : showOverviewBinding ? null : (
           <SettingsGroup>
             <div className="px-4 py-12 text-center text-sm text-muted-foreground">
               <T>No keybindings match your search.</T>

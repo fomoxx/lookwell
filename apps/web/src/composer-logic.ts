@@ -27,7 +27,7 @@ import {
 
 export type ComposerTriggerKind = "path" | "pull-request" | "slash-command" | "skill";
 export type ComposerSlashCommand = "model" | "side" | "btw" | "clear";
-export type ComposerSubmissionIntent = "foreground" | "background" | "alternate";
+export type ComposerSubmissionIntent = "foreground" | "background" | "alternate" | "open";
 
 export interface ComposerTrigger {
   kind: ComposerTriggerKind;
@@ -75,9 +75,14 @@ export function composerSubmissionIntentForKey(input: {
   isRunning?: boolean;
   sendShortcut?: ClientSettings["sendShortcut"];
   prompt?: string;
+  quickLaunch?: boolean | undefined;
 }): ComposerSubmissionIntent | null {
   const { event } = input;
   if (event.isComposing || event.keyCode === 229 || event.repeat) return null;
+  if (input.quickLaunch && event.key === "Enter") {
+    if ((!event.metaKey && !event.ctrlKey) || event.altKey) return null;
+    return event.shiftKey ? "open" : "background";
+  }
   // A software keyboard's Enter has no physical key behind it, so its `code` is empty. Android
   // resizes both viewports for the keyboard, which the viewport check reads as a window resize.
   const isSoftwareKeyboardEnter = input.isSoftwareKeyboardOpen || event.code === "";

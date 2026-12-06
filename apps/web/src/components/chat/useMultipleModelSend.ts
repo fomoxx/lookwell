@@ -5,6 +5,7 @@ import {
   type EnvironmentId,
   type ModelSelection,
   type RuntimeMode,
+  type ScopedThreadRef,
   type ThreadId,
 } from "@t3tools/contracts";
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
@@ -103,6 +104,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     buildOutgoingMessageContext,
     isCurrentSend,
     draftChangedDuringPreparation,
+    onSubmitted,
   }: {
     readonly threadId: ThreadId;
     readonly project: EnvironmentProject;
@@ -120,13 +122,14 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
     /** False once a newer send from this composer started. */
     readonly isCurrentSend: () => boolean;
     readonly draftChangedDuringPreparation: () => boolean;
+    readonly onSubmitted?: ((threadRef: ScopedThreadRef) => void) | undefined;
   }) => {
     const { attachments: attachmentsSnapshot } = sendSnapshot;
     const failedSelections: ModelSelection[] = [];
     let clearedDraft = false;
     let releasedComposer = false;
     let canRestoreDraft = () => false;
-    let startedCount = 0;
+    const startedThreads: ScopedThreadRef[] = [];
     // Anything thrown here (an attachment the server can no longer take)
     // fails every selection; the draft restore below still runs.
     const sendResult = await settlePromise(async () => {
@@ -160,6 +163,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       setThreadError(threadId, null);
       const starts = Promise.all(
         targets.map(async (target) => {
+          let startedThreadRef: ScopedThreadRef | null = null;
           const started = await startFanoutThread({
             retryKey: JSON.stringify([
               routeThreadKey,
@@ -172,6 +176,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
             model: target.selection.model,
             uncertainSubmissions: uncertainSubmissionsRef.current,
             start: (targetThreadId) => {
+              startedThreadRef = scopeThreadRef(environmentId, targetThreadId);
               return startThreadTurn({
                 environmentId,
                 input: {
@@ -219,7 +224,7 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
                 params: buildThreadRouteParams(scopeThreadRef(environmentId, threadId)),
               }),
           });
-          if (started) startedCount += 1;
+          if (started && startedThreadRef) startedThreads.push(startedThreadRef);
           else failedSelections.push(target.selection);
         }),
       );
@@ -227,7 +232,8 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       resetLocalDispatch();
       releasedComposer = true;
       await starts;
-      if (startedCount > 0) {
+      const startedCount = startedThreads.length;
+      if (startedCount > 0 && (!onSubmitted || failedSelections.length > 0)) {
         toastManager.add(
           stackedThreadToast({
             type: "success",
@@ -270,6 +276,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
       }
     };
     if (failedSelections.length > 0) {
+      if (onSubmitted && sendResult._tag === "Success") {
+        setThreadError(threadId, m(msg("Failed to send messages.")));
+      }
       if (canRestoreDraft() && composerRef.current) {
         restoreFailedDraft();
       } else if (clearedDraft) {
@@ -311,6 +320,9 @@ export function useMultipleModelSend(input: MultipleModelSendInput) {
           }),
         );
       }
+    }
+    if (onSubmitted && failedSelections.length === 0 && startedThreads[0]) {
+      onSubmitted(startedThreads[0]);
     }
     if (!releasedComposer) {
       sendInFlightRef.current = false;

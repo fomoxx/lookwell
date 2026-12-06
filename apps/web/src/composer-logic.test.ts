@@ -56,6 +56,24 @@ describe("composerSubmissionIntentForKey", () => {
   };
 
   it.each([
+    { ctrlKey: false, shiftKey: false, intent: null },
+    { ctrlKey: true, shiftKey: false, intent: "background" },
+    { ctrlKey: true, shiftKey: true, intent: "open" },
+  ] as const)(
+    "handles Quick Launch Enter with Ctrl=$ctrlKey and Shift=$shiftKey",
+    ({ ctrlKey, shiftKey, intent }) => {
+      expect(
+        composerSubmissionIntentForKey({
+          ...input,
+          isDraftThread: true,
+          quickLaunch: true,
+          event: { ...enter, ctrlKey, shiftKey },
+        }),
+      ).toBe(intent);
+    },
+  );
+
+  it.each([
     ["enter", "one line", false, "foreground"],
     ["mod-enter-multiline", "one line", false, "foreground"],
     ["mod-enter-multiline", "two\nlines", false, null],

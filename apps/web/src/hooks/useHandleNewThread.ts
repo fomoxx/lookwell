@@ -111,6 +111,8 @@ export function createNewThreadHandler(router: AnyRouter) {
       envMode?: DraftThreadEnvMode;
       startFromOrigin?: boolean;
       replace?: boolean;
+      /** Reserve or retarget an independent draft without opening its route. */
+      independentDraftId?: DraftId;
       /** Composer text for the draft, set before it shows. A draft with user text keeps it. */
       prompt?: string;
     },
@@ -263,6 +265,28 @@ export function createNewThreadHandler(router: AnyRouter) {
     const logicalProjectKey = project
       ? deriveLogicalProjectKeyFromSettings(project, projectGroupingSettings)
       : scopedProjectKey(projectRef);
+    if (options?.independentDraftId) {
+      const draftId = options.independentDraftId;
+      const previous = getDraftSession(draftId);
+      const threadId = previous?.threadId ?? newThreadId();
+      setLogicalProjectDraftThreadId(logicalProjectKey, projectRef, draftId, {
+        independent: true,
+        threadId,
+        envMode: options.envMode ?? previous?.envMode ?? "local",
+        workspaceExplicit: true,
+        environmentSelection: "manual",
+        runtimeMode: defaultRuntimeMode,
+        ...(carryInteractionMode ? { interactionMode: carryInteractionMode } : {}),
+      });
+      if (!hasExplicitComposerModelSelection(getComposerDraft(draftId))) {
+        applyStickyState(draftId);
+        const modelSelection = resolveModelSelectionOverride(draftId);
+        if (modelSelection) {
+          setModelSelection(draftId, modelSelection, { replaceOptions: true });
+        }
+      }
+      return Promise.resolve({ draftId, threadId });
+    }
     const hasBranchOption = options?.branch !== undefined;
     const hasWorktreePathOption = options?.worktreePath !== undefined;
     const hasEnvModeOption = options?.envMode !== undefined;

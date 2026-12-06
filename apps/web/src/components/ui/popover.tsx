@@ -29,6 +29,7 @@ const popoverPopupWidthClassName = {
   sm: "w-64",
   md: "w-80",
   lg: "w-96",
+  wide: "w-full",
 } as const;
 
 const popoverViewportPaddingClassName = {
@@ -88,7 +89,8 @@ function PopoverPopup({
         collisionAvoidance={collisionAvoidance}
         collisionPadding={variant === "panel" ? 0 : undefined}
         className={cn(
-          "h-(--positioner-height) max-h-(--available-height) w-(--positioner-width) max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
+          "h-(--positioner-height) max-h-(--available-height) max-w-(--available-width) data-anchor-hidden:pointer-events-none data-anchor-hidden:opacity-0",
+          width === "wide" ? "w-[min(760px,calc(100vw-16px))]" : "w-(--positioner-width)",
           // Kept-mounted positioners first paint at the window origin, so a transform transition slides them in from there.
           !keepMounted && "transition-transform data-instant:transition-none",
           // A panel opened as a popover joins the popover tier (50), so a resized preview
@@ -115,7 +117,8 @@ function PopoverPopup({
             !tooltipStyle &&
               variant !== "panel" &&
               "shadow-[0_16px_40px_-18px_rgb(0_0_0/55%)] dark:shadow-[0_18px_44px_-18px_rgb(0_0_0/80%)]",
-            width !== "auto" && ["max-w-[calc(100vw-2rem)]", popoverPopupWidthClassName[width]],
+            width !== "auto" && popoverPopupWidthClassName[width],
+            width !== "auto" && width !== "wide" && "max-w-[calc(100vw-2rem)]",
             variant === "panel" &&
               "w-full overflow-visible rounded-none border-0 bg-transparent shadow-none before:hidden [backdrop-filter:none] [-webkit-backdrop-filter:none]",
             className,

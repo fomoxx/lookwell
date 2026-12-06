@@ -123,10 +123,10 @@ function useMobileSidebarSheetMounted() {
   return context !== null && context.isMobile && context.mobileSheetMounted;
 }
 
-// The `max-md` breakpoint, also read when a shortcut fires.
-const SIDEBAR_MOBILE_QUERY = "(max-width: 767px)";
+// Match Tailwind's `md` breakpoint, including changes to the browser's default font size.
+const SIDEBAR_MOBILE_QUERY = "(width < 48rem)";
 
-function isMobileViewport(): boolean {
+export function isMobileViewport(): boolean {
   return typeof window !== "undefined" && window.matchMedia(SIDEBAR_MOBILE_QUERY).matches;
 }
 

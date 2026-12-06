@@ -7,6 +7,7 @@ import { userEvent } from "vite-plus/test/browser";
 import { render } from "../../../test/render";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import * as atomCommands from "../../state/use-atom-command";
+import { updateOverviewKeybinding } from "../../state/overviewKeybindings";
 
 vi.mock(import("../../state/session"), async (original) => ({
   ...(await original()),
@@ -44,6 +45,37 @@ vi.mock(import("./SettingsScopeContext"), async (original) => ({
   }) as never,
 }));
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
+
+it("remaps, unassigns, and resets Overview without a server mutation", async () => {
+  const mutate = vi.fn();
+  using _binding = { [Symbol.dispose]: () => updateOverviewKeybinding(undefined) };
+  await vi.mocked(atomCommands.useAtomCommand).withImplementation(
+    () => mutate as never,
+    async () => {
+      await using screen = await render(<KeybindingsSettingsPanel />);
+      await screen.getByRole("searchbox", { name: "Search keybindings" }).fill("Toggle Overview");
+      const edit = screen.getByRole("button", { name: /Edit shortcut for Toggle Overview:/ });
+      await expect.element(edit).toHaveAccessibleName(/(?:Ctrl\+G|⌘G)$/);
+      await edit.click();
+      await expect
+        .element(screen.getByRole("textbox", { name: "Keybinding for Toggle Overview" }))
+        .toHaveFocus();
+      await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
+      await expect.element(screen.getByLabelText(/Conflicts with .*Chat: Find/)).toBeVisible();
+      await userEvent.keyboard("{Escape}");
+      await expect.element(edit).toHaveAccessibleName(/(?:Ctrl\+G|⌘G)$/);
+
+      await edit.click();
+      await userEvent.keyboard("{ControlOrMeta>}{Alt>}y{/Alt}{/ControlOrMeta}");
+      await expect.element(edit).toHaveAccessibleName(/(?:Ctrl\+Alt\+Y|⌥⌘Y)$/);
+      await screen.getByRole("button", { name: "Unassign", exact: true }).click();
+      await expect.element(edit).toHaveAccessibleName(/Unassigned$/);
+      await screen.getByRole("button", { name: "Reset to default", exact: true }).click();
+      await expect.element(edit).toHaveAccessibleName(/(?:Ctrl\+G|⌘G)$/);
+      expect(mutate).not.toHaveBeenCalled();
+    },
+  );
+});
 
 it("unassigns a default shortcut and restores its condition when one is assigned again", async () => {
   const mutate = vi.fn(async () => ({ _tag: "Success", value: [] }));

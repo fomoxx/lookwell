@@ -217,6 +217,7 @@ type UsageLimitsPanel = ReturnType<typeof useUsageLimitsPanel>;
 type TimelineFollow = ReturnType<typeof useTimelineFollow>;
 
 interface ComposerSendInput {
+  readonly onDraftSubmitted?: ((threadRef: ScopedThreadRef, open: boolean) => void) | undefined;
   readonly workspaceMissing?: boolean;
   readonly environmentId: EnvironmentId;
   readonly routeThreadKey: string;
@@ -323,6 +324,7 @@ interface ComposerSendInput {
  */
 export function useComposerSend(input: ComposerSendInput) {
   const {
+    onDraftSubmitted,
     environmentId,
     routeThreadKey,
     currentRouteThreadKeyRef,
@@ -1470,6 +1472,9 @@ export function useComposerSend(input: ComposerSendInput) {
         buildOutgoingMessageContext,
         isCurrentSend: () => composerSendGenerationRef.current === sendGeneration,
         draftChangedDuringPreparation,
+        onSubmitted: onDraftSubmitted
+          ? (threadRef) => onDraftSubmitted(threadRef, submissionIntent === "open")
+          : undefined,
       });
       return;
     }
@@ -1622,7 +1627,7 @@ export function useComposerSend(input: ComposerSendInput) {
             }
           : undefined;
       const backgroundThreadRef =
-        submissionIntent === "background" && isLocalDraftThread
+        (onDraftSubmitted || submissionIntent === "background") && isLocalDraftThread
           ? scopeThreadRef(environmentId, threadIdForSend)
           : null;
       // Read the live session, not the render snapshot: the draft is finalized away once the
@@ -1658,7 +1663,7 @@ export function useComposerSend(input: ComposerSendInput) {
           createdAt: messageCreatedAt,
         },
       });
-      if (backgroundThreadRef) {
+      if (backgroundThreadRef && !onDraftSubmitted) {
         try {
           backgroundDraftOpened = Boolean(
             await handleNewThread(
@@ -1711,7 +1716,11 @@ export function useComposerSend(input: ComposerSendInput) {
         acknowledgeActiveThreadWoke();
         // A draft still on screen finalizes once its thread route takes over.
         if (sentDraftThreadRef) {
-          if (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey) {
+          if (
+            onDraftSubmitted ||
+            backgroundDraftOpened ||
+            currentRouteThreadKeyRef.current !== routeThreadKey
+          ) {
             finalizePromotedDraftThreadByRef(sentDraftThreadRef);
           } else {
             clearBackgroundDraftSubmissionByRef(sentDraftThreadRef);
@@ -1741,6 +1750,7 @@ export function useComposerSend(input: ComposerSendInput) {
           handleNewThreadInActiveProject();
         }
         void recordPromptSent(environmentId);
+        if (sentDraftThreadRef) onDraftSubmitted?.(sentDraftThreadRef, submissionIntent === "open");
       }
     }
 
@@ -1888,13 +1898,14 @@ export function useComposerSend(input: ComposerSendInput) {
           });
         }
       }
-      if (!isAtomCommandInterrupted(failure)) {
+      if (onDraftSubmitted || !isAtomCommandInterrupted(failure)) {
         const error = squashAtomCommandFailure(failure);
         setThreadError(
           threadIdForSend,
           thrownErrorMessage(error, m) ?? m(msg("Failed to send message.")),
         );
         if (
+          !onDraftSubmitted &&
           draftId &&
           (backgroundDraftOpened || currentRouteThreadKeyRef.current !== routeThreadKey)
         ) {

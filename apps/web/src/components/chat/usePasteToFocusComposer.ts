@@ -3,6 +3,7 @@ import { isPasteAsTextShortcut } from "@t3tools/client-runtime/text-paste";
 import { useEffect, useRef } from "react";
 import { isMacPlatform } from "../../lib/utils";
 import { isCommandPaletteOpen } from "../../commandPaletteBus";
+import { isQuickLaunchOpen } from "../../quickLaunchBus";
 import { getTerminalFocusOwner } from "../../lib/terminalFocus";
 import { isInSideChatPane } from "../../lib/sideChatPane";
 import type { ThreadId } from "@t3tools/contracts";
@@ -14,6 +15,7 @@ import type { ComposerHandleRef } from "../../composerHandleContext";
 export function usePasteToFocusComposer(
   activeThreadId: ThreadId | null,
   composerRef: ComposerHandleRef,
+  quickLaunch: boolean,
 ) {
   const pasteAsTextShortcutUntilRef = useRef(0);
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- attaches window keydown and paste capture listeners that route stray pastes into the composer
@@ -21,6 +23,7 @@ export function usePasteToFocusComposer(
     if (!activeThreadId) return;
     const keyHandler = (event: KeyboardEvent) => {
       if (
+        quickLaunch === isQuickLaunchOpen() &&
         shouldRedirectInputToComposer(event) &&
         isPasteAsTextShortcut(event, isMacPlatform(navigator.platform))
       ) {
@@ -28,7 +31,12 @@ export function usePasteToFocusComposer(
       }
     };
     const handler = (event: ClipboardEvent) => {
-      if (isCommandPaletteOpen() || isInSideChatPane(event.target)) return;
+      if (
+        quickLaunch !== isQuickLaunchOpen() ||
+        isCommandPaletteOpen() ||
+        isInSideChatPane(event.target)
+      )
+        return;
       if (getTerminalFocusOwner() !== null) return;
       if (composerRef.current?.isModelPickerOpen()) return;
       const text = pasteTextToFocusComposer(event);
@@ -47,5 +55,5 @@ export function usePasteToFocusComposer(
       window.removeEventListener("keydown", keyHandler, true);
       window.removeEventListener("paste", handler, true);
     };
-  }, [activeThreadId, composerRef]);
+  }, [activeThreadId, composerRef, quickLaunch]);
 }

@@ -13,6 +13,7 @@ import {
   scopeThreadRef,
 } from "@t3tools/client-runtime/environment";
 import * as ThreadUndo from "@t3tools/client-runtime/state/thread-undo";
+import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import * as shelfHooks from "../state/olderSettledShelf";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import {
@@ -26,6 +27,7 @@ import {
 } from "@t3tools/contracts";
 import { resolveSidebarRowLayout } from "./sidebar/sidebarRowLayout";
 import { isMacPlatform } from "@t3tools/shared/keybindings";
+import type { ComponentProps } from "react";
 import { AsyncResult } from "effect/reactivity";
 import { describe, expect, it, vi } from "vite-plus/test";
 import { page, userEvent } from "vite-plus/test/browser";
@@ -36,6 +38,9 @@ import { openCommandPalette } from "../commandPaletteBus";
 import { DraftId, useComposerDraftStore } from "../composerDraftStore";
 import { makeThreadFixture } from "../test-fixtures";
 import { useHandleNewThread } from "../hooks/useHandleNewThread";
+import { SidebarOverviewProvider, useSidebarOverview } from "../hooks/useSidebarOverview";
+import { ProjectTabBar } from "./ProjectTabBar";
+import { useUiStateStore } from "../uiStateStore";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { __setClientSettingsForTests, getClientSettings } from "../hooks/useSettings";
 import { useThreadRouteTarget } from "../hooks/useThreadRouteTarget";
@@ -47,13 +52,13 @@ import {
   useQuietThreadShells,
   useServerConfigs,
 } from "../state/entities";
-import { useEnvironmentIdentities } from "../state/environments";
+import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
 import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { useThreadRunningTerminalIds } from "../state/terminalSessions";
 import { useTerminalUiStateStore } from "../terminalUiStateStore";
 import { useThreadSelectionStore } from "../threadSelectionStore";
 import type { Project } from "../types";
-import Sidebar from "./Sidebar";
+import ThreadSidebar from "./Sidebar";
 import { THREAD_JUMP_HINT_SHOW_DELAY_MS } from "./Sidebar.logic";
 import { SortableThreadRow } from "./sidebar/SidebarThreadRow";
 import { SidebarProvider } from "./ui/sidebar";
@@ -155,12 +160,18 @@ describe("sidebar header new thread", () => {
   });
 });
 
+function isolateSidebarDrafts(stack: DisposableStack) {
+  const previous = useComposerDraftStore.getState();
+  stack.defer(() => useComposerDraftStore.setState(previous, true));
+  useComposerDraftStore.setState(useComposerDraftStore.getInitialState(), true);
+  return useComposerDraftStore.getState();
+}
+
 // regression: #38623 unsent drafts are listed above threads but mod+1..9 skipped them
 describe("sidebar numbered jumps", () => {
   it("numbers the unsent draft at the top before the threads below it", async () => {
-    const initial = useComposerDraftStore.getState();
     using stack = new DisposableStack();
-    stack.defer(() => useComposerDraftStore.setState(initial, true));
+    const drafts = isolateSidebarDrafts(stack);
     const previousSettings = getClientSettings();
     stack.defer(() => __setClientSettingsForTests(previousSettings));
     __setClientSettingsForTests(DEFAULT_CLIENT_SETTINGS);
@@ -181,11 +192,11 @@ describe("sidebar numbered jumps", () => {
       routeThreadRef: threadRef,
     });
     const draftId = DraftId.make("unsent-draft");
-    initial.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
+    drafts.setProjectDraftThreadId(scopeProjectRef(web.environmentId, web.id), draftId, {
       threadId: ThreadId.make("unsent-draft-thread"),
       createdAt: "2026-01-02T00:00:00.000Z",
     });
-    initial.setPrompt(draftId, "Unsent prompt");
+    drafts.setPrompt(draftId, "Unsent prompt");
 
     await using screen = await render(
       <SidebarProvider>
@@ -226,10 +237,297 @@ function threadShell(projectId: ProjectId, index: number): EnvironmentThreadShel
   });
 }
 
+function Sidebar(props: ComponentProps<typeof ThreadSidebar>) {
+  return (
+    <SidebarOverviewProvider>
+      <ThreadSidebar {...props} />
+    </SidebarOverviewProvider>
+  );
+}
+
+function OverviewWithSidebar(props: ComponentProps<typeof SidebarAndOverviewTabs>) {
+  return (
+    <SidebarOverviewProvider>
+      <SidebarAndOverviewTabs {...props} />
+    </SidebarOverviewProvider>
+  );
+}
+
+function SidebarAndOverviewTabs({
+  routeReveal,
+}: {
+  routeReveal: { observedKey: string | null; pendingKey: string | null };
+}) {
+  const overview = useSidebarOverview();
+  return (
+    <SidebarProvider>
+      <ProjectTabBar overview={overview} />
+      <ThreadSidebar routeReveal={routeReveal} />
+    </SidebarProvider>
+  );
+}
+
+describe("sidebar overview", () => {
+  it("keeps the project order across activity and supports keyboard and drag reordering", async () => {
+    using stack = new DisposableStack();
+    const previousSettings = getClientSettings();
+    stack.defer(() => __setClientSettingsForTests(previousSettings));
+    __setClientSettingsForTests({ ...DEFAULT_CLIENT_SETTINGS, boringSidebarEnabled: true });
+    const { projectOrder, sidebarProjectScopeKeys } = useUiStateStore.getState();
+    using _restore = {
+      [Symbol.dispose]: () => useUiStateStore.setState({ projectOrder, sidebarProjectScopeKeys }),
+    };
+    useUiStateStore.setState({ projectOrder: [], sidebarProjectScopeKeys: [] });
+    const alpha = project("alpha");
+    const beta = project("beta");
+    const first = { ...threadShell(alpha.id, 0), hasPendingApprovals: true };
+    const second = { ...threadShell(beta.id, 1), hasPendingApprovals: true };
+    vi.mocked(useProjects).mockReturnValue([alpha, beta]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([alpha.environmentId]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([first, second]);
+    const routeReveal = { observedKey: null, pendingKey: null };
+
+    await using screen = await render(<OverviewWithSidebar routeReveal={routeReveal} />);
+    const tabs = screen.getByRole("navigation", { name: "Project tabs" });
+    const tabLabels = () =>
+      tabs
+        .getByRole("button", { name: /^(alpha|beta),/ })
+        .elements()
+        .map((tab) => tab.textContent?.replace(/\d+$/, ""));
+    const folderLabels = () =>
+      screen
+        .getByTestId("sidebar-project-folder")
+        .getByText(/^(alpha|beta)$/)
+        .elements()
+        .map((label) => label.textContent);
+    await expect.element(tabs.getByRole("button", { name: "alpha, 1 waiting" })).toBeVisible();
+    expect(tabLabels()).toEqual(["alpha", "beta"]);
+    expect(folderLabels()).toEqual(["alpha", "beta"]);
+
+    const newThread = {
+      ...threadShell(beta.id, 2),
+      createdAt: "2026-11-02T00:00:00.000Z",
+      latestUserAuthoredMessageAt: "2026-11-02T00:00:00.000Z",
+      hasPendingApprovals: true,
+    };
+    vi.mocked(useQuietThreadShells).mockReturnValue([first, second, newThread]);
+    await screen.rerender(<OverviewWithSidebar routeReveal={routeReveal} />);
+    const betaTab = tabs.getByRole("button", { name: "beta, 2 waiting" });
+    await expect.element(betaTab).toBeVisible();
+    expect(tabLabels()).toEqual(["alpha", "beta"]);
+    expect(folderLabels()).toEqual(["alpha", "beta"]);
+
+    betaTab.element().focus();
+    await userEvent.keyboard("{Alt>}{Shift>}{ArrowLeft}{/Shift}{/Alt}");
+    expect(tabLabels()).toEqual(["beta", "alpha"]);
+    expect(folderLabels()).toEqual(["beta", "alpha"]);
+    await expect.element(betaTab).toHaveFocus();
+
+    const source = betaTab.element();
+    const from = source.getBoundingClientRect();
+    const to = tabs
+      .getByRole("button", { name: "alpha, 1 waiting" })
+      .element()
+      .getBoundingClientRect();
+    const mouse = (type: string, clientX: number) =>
+      new MouseEvent(type, {
+        bubbles: true,
+        cancelable: true,
+        buttons: type === "mouseup" ? 0 : 1,
+        clientX,
+        clientY: from.top + from.height / 2,
+      });
+    const fromX = from.left + from.width / 2;
+    const toX = to.left + to.width / 2;
+    using _release = { [Symbol.dispose]: () => document.dispatchEvent(mouse("mouseup", toX)) };
+    const orderBeforeDrag = useUiStateStore.getState().projectOrder;
+    await act(() => {
+      source.dispatchEvent(mouse("mousedown", fromX));
+      document.dispatchEvent(mouse("mousemove", fromX + 8));
+    });
+    await act(() => document.dispatchEvent(mouse("mousemove", toX)));
+    expect(useUiStateStore.getState().projectOrder).toBe(orderBeforeDrag);
+    expect(folderLabels()).toEqual(["beta", "alpha"]);
+    await act(() => document.dispatchEvent(mouse("mouseup", toX)));
+    expect(tabLabels()).toEqual(["alpha", "beta"]);
+    expect(folderLabels()).toEqual(["alpha", "beta"]);
+  });
+
+  it("updates waiting rows and opens a same-named thread on its own environment", async () => {
+    const local = project("demo");
+    const remote = { ...local, environmentId: EnvironmentId.make("remote") };
+    const base = threadShell(local.id, 0);
+    const approval = { ...base, hasPendingApprovals: true };
+    const input = { ...base, environmentId: remote.environmentId, hasPendingUserInput: true };
+    const offline = {
+      ...approval,
+      environmentId: EnvironmentId.make("offline"),
+      title: "Offline thread",
+      connectionPhase: "offline" as const,
+    };
+    vi.mocked(useProjects).mockReturnValue([local, remote]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([
+      local.environmentId,
+      remote.environmentId,
+    ]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([approval, input, offline]);
+
+    await using screen = await render(
+      <OverviewWithSidebar routeReveal={{ observedKey: null, pendingKey: null }} />,
+    );
+    const approvalRow = screen.getByRole("button", {
+      name: /^Thread 0, Approval(?:,|$)/,
+    });
+    const inputRow = screen.getByRole("button", { name: /^Thread 0, Input(?:,|$)/ });
+    await expect.element(approvalRow).toBeVisible();
+    await expect.element(inputRow).toBeVisible();
+    await expect
+      .element(screen.getByRole("button", { name: /^Offline thread(?:,|$)/ }))
+      .toBeVisible();
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([base, input, offline]);
+    await screen.rerender(
+      <OverviewWithSidebar routeReveal={{ observedKey: null, pendingKey: null }} />,
+    );
+    await expect.element(approvalRow).not.toBeInTheDocument();
+    inputRow.element().focus();
+    await userEvent.keyboard("{Enter}");
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/remote/thread-0"));
+  });
+
+  it("filters sidebar folders and search to one project and shows all folders when its tab disappears", async () => {
+    using stack = new DisposableStack();
+    const store = useUiStateStore.getState();
+    const previousScope = store.sidebarProjectScopeKeys;
+    stack.defer(() => store.setSidebarProjectScopeKeys(previousScope));
+    store.setSidebarProjectScopeKeys([]);
+    const demo = project("demo");
+    const remote = { ...project("remote"), environmentId: EnvironmentId.make("remote") };
+    const base = { ...threadShell(demo.id, 0), title: "Demo approval" };
+    const pending = { ...base, hasPendingApprovals: true };
+    const running = asLaunchingThread({ ...threadShell(demo.id, 1), title: "Demo running" });
+    const offline = {
+      ...threadShell(remote.id, 2),
+      title: "Remote thread",
+      environmentId: remote.environmentId,
+    };
+    vi.mocked(useProjects).mockReturnValue([demo, remote]);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([demo.environmentId]);
+    vi.mocked(useQuietThreadShells).mockReturnValue([pending, running, offline]);
+
+    await using screen = await render(
+      <OverviewWithSidebar routeReveal={{ observedKey: null, pendingKey: null }} />,
+    );
+    const tabs = screen.getByRole("navigation", { name: "Project tabs" });
+    const allTab = tabs.getByRole("button", { name: "All", exact: true });
+    const demoTab = tabs.getByRole("button", { name: "demo, 1 waiting" });
+    const remoteTab = tabs.getByRole("button", { name: "remote" });
+    const search = screen.getByRole("combobox", { name: "Search threads" });
+
+    await expect.element(allTab).toHaveAttribute("aria-pressed", "true");
+    await userEvent.click(demoTab);
+    await expect.element(demoTab).toHaveAttribute("aria-pressed", "true");
+    await expect.element(allTab).toHaveAttribute("aria-pressed", "false");
+    await expect
+      .element(screen.getByText("Remote thread", { exact: true }))
+      .not.toBeInTheDocument();
+    await search.fill("thread");
+    await expect
+      .element(screen.getByRole("option", { name: /Remote thread/ }))
+      .not.toBeInTheDocument();
+    await search.fill("");
+
+    await userEvent.click(allTab);
+    await expect.element(allTab).toHaveAttribute("aria-pressed", "true");
+    await expect.element(demoTab).toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("Demo approval", { exact: true })).toBeVisible();
+    await expect.element(screen.getByText("Remote thread", { exact: true })).toBeVisible();
+    expect(useUiStateStore.getState().sidebarProjectScopeKeys).toEqual([]);
+
+    await userEvent.click(remoteTab);
+    await expect.element(demoTab).toHaveAttribute("aria-pressed", "false");
+    await expect.element(remoteTab).toHaveAttribute("aria-pressed", "true");
+    await expect.element(screen.getByText("Remote thread", { exact: true })).toBeVisible();
+
+    vi.mocked(useQuietThreadShells).mockReturnValue([
+      base,
+      running,
+      { ...offline, settledOverride: "settled" },
+    ]);
+    await screen.rerender(
+      <OverviewWithSidebar routeReveal={{ observedKey: null, pendingKey: null }} />,
+    );
+    await expect.element(remoteTab).not.toBeInTheDocument();
+    await expect.element(allTab).toHaveAttribute("aria-pressed", "true");
+    await expect
+      .element(tabs.getByRole("button", { name: "demo", exact: true }))
+      .toHaveAttribute("aria-pressed", "false");
+    await expect.element(screen.getByText("Demo approval", { exact: true })).toBeVisible();
+  });
+
+  it("scrolls overflowing project tabs and reveals the selected tab", async () => {
+    await page.viewport(1280, 480);
+    using stack = new DisposableStack();
+    const store = useUiStateStore.getState();
+    const previousScope = store.sidebarProjectScopeKeys;
+    stack.defer(() => store.setSidebarProjectScopeKeys(previousScope));
+    store.setSidebarProjectScopeKeys([]);
+    const style = document.createElement("style");
+    style.textContent = appCss;
+    document.head.append(style);
+    stack.defer(() => style.remove());
+
+    const projects = Array.from({ length: 8 }, (_, index) => project(`Long project name ${index}`));
+    vi.mocked(useProjects).mockReturnValue(projects);
+    vi.mocked(useConnectedEnvironmentIds).mockReturnValue([projects[0]!.environmentId]);
+    vi.mocked(useQuietThreadShells).mockReturnValue(
+      projects.map((entry, index) => ({
+        ...threadShell(entry.id, index),
+        hasPendingApprovals: index === 7,
+      })),
+    );
+    function Tabs() {
+      return <ProjectTabBar overview={useSidebarOverview()} />;
+    }
+    const container = document.createElement("div");
+    container.style.width = "360px";
+    await using screen = await render(
+      <SidebarOverviewProvider>
+        <Tabs />
+      </SidebarOverviewProvider>,
+      { container },
+    );
+    const right = screen.getByRole("button", { name: "Scroll project tabs right" });
+    const left = screen.getByRole("button", { name: "Scroll project tabs left" });
+    const last = screen.getByRole("button", { name: "Long project name 7, 1 waiting" });
+    await expect
+      .element(right.getByRole("img", { name: "Waiting threads out of view" }))
+      .toBeVisible();
+    const viewport = last.element().parentElement!.parentElement!;
+    expect(getComputedStyle(viewport).maskImage).toContain("calc(100% - 20px)");
+    expect(viewport.dispatchEvent(new WheelEvent("wheel", { deltaY: 100, cancelable: true }))).toBe(
+      false,
+    );
+    await expect.element(left).toBeVisible();
+
+    const distance = viewport.scrollLeft;
+    await userEvent.click(right);
+    expect(viewport.scrollLeft).toBeGreaterThan(distance);
+
+    await act(() => (last.element() as HTMLButtonElement).click());
+    await expect.element(last).toHaveAttribute("aria-pressed", "true");
+    expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
+      viewport.getBoundingClientRect().right,
+    );
+    await expect.element(right).not.toBeInTheDocument();
+  });
+});
+
 describe("sidebar render isolation", () => {
   // regression: #33100 Cmd+J re-rendered every sidebar row, which took hundreds of ms with many threads
   it("does not re-render thread rows when a quick Mod shortcut opens and focuses the terminal", async () => {
     using stack = new DisposableStack();
+    isolateSidebarDrafts(stack);
     const activeProject = project("active");
     const threads = Array.from({ length: 5 }, (_, index) => threadShell(activeProject.id, index));
     const routeThreadRef: ScopedThreadRef = {

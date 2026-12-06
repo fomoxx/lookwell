@@ -1,7 +1,7 @@
 import { HOSTED_APP_CHANNEL } from "~/branding";
 import { isElectron } from "~/env";
 import { isMacPlatform, isWindowsPlatform, normalizeSearchText } from "~/lib/utils";
-import { STATIC_KEYBINDING_COMMANDS, type KeybindingCommand } from "@t3tools/contracts";
+import { STATIC_KEYBINDING_COMMANDS } from "@t3tools/contracts";
 import type { EnvironmentId } from "@t3tools/contracts";
 import type { EnvironmentConnectionPhase } from "@t3tools/client-runtime/connection";
 import {
@@ -14,6 +14,7 @@ import { mFallback, msg, useMessages, type Msg } from "gt-react";
 import { TYPOGRAPHY_ADVANCED_STORAGE_KEY } from "../../appearanceFonts";
 import { writeLocalStorageValue } from "../../hooks/useLocalStorage";
 import type { MessageResolver } from "../../i18n/messages";
+import { OVERVIEW_COMMAND, OVERVIEW_DEFAULT_KEY } from "../../state/overviewKeybindings";
 import { commandLabel } from "./KeybindingsSettings.logic";
 import type { ResolvedSettingsScope } from "./settingsScope";
 
@@ -208,7 +209,7 @@ const NAV_GROUPS_BY_AVAILABILITY: Readonly<Record<string, ReturnType<typeof navG
   "00": navGroupsWithout(new Set(["/settings/secrets", "/settings/tools"])),
 };
 
-export function keybindingSearchAnchorId<Command extends KeybindingCommand>(command: Command) {
+export function keybindingSearchAnchorId<Command extends string>(command: Command) {
   return `keybinding-${command}` as const;
 }
 
@@ -1106,6 +1107,13 @@ const SETTINGS_SEARCH_ITEMS = [
     searchTerms: [msg("keyboard shortcuts hotkeys commands bindings json")],
   },
   ...KEYBINDING_SEARCH_ITEMS,
+  {
+    id: keybindingSearchAnchorId(OVERVIEW_COMMAND),
+    title: msg("Toggle Overview"),
+    to: "/settings/keybindings",
+    searchTerms: [OVERVIEW_COMMAND, OVERVIEW_DEFAULT_KEY],
+    secondary: true,
+  },
   {
     id: "snap-shot-enabled",
     title: msg("SnapShots"),

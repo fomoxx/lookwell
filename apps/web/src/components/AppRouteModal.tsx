@@ -14,6 +14,7 @@ import {
 import { getCommandPaletteOpener } from "../commandPaletteStore";
 import { useNativeTitlebarHeight } from "../lib/windowControlsOverlay";
 import { requestWorkspaceContentFocus, requestWorkspaceFocus } from "../lib/workspaceFocus";
+import { getQuickLaunchPopup, isQuickLaunchOpen } from "../quickLaunchBus";
 import { useCloseAppModal } from "./sidebar/mainAppLocation";
 import { GlobalVoiceInputIndicator } from "./chat/GlobalVoiceInputIndicator";
 import { Button } from "./ui/button";
@@ -81,7 +82,10 @@ export function AppRouteModal({
       onOpenChange={(nextOpen, eventDetails) => {
         if (nextOpen) return;
         // Base UI's dismiss handler fires on held Esc repeats after a nested popup closes.
-        if (eventDetails.reason === "escape-key" && eventDetails.event.repeat) {
+        if (
+          eventDetails.reason === "escape-key" &&
+          (eventDetails.event.repeat || eventDetails.event.defaultPrevented || isQuickLaunchOpen())
+        ) {
           return eventDetails.cancel();
         }
         // Esc from a layer outside Base UI (Clerk's modals) is that layer's to handle.
@@ -131,7 +135,13 @@ export function AppRouteModal({
         >
           <DialogPrimitive.Popup
             ref={popupRef}
-            initialFocus={popupRef}
+            initialFocus={() => (isQuickLaunchOpen() ? false : popupRef.current)}
+            onFocusCapture={(event) => {
+              // A queued focus from the covered modal can arrive after Quick Launch opens.
+              if (event.currentTarget.contains(event.target)) {
+                getQuickLaunchPopup()?.focus({ preventScroll: true });
+              }
+            }}
             finalFocus={(closeType) => {
               const keyboardClose =
                 closeType === "keyboard" || closeReasonRef.current === "imperative-action";

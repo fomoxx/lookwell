@@ -2,6 +2,7 @@ import { ComposerSelectControl } from "./chat/ComposerControl";
 import { ComposerContextLabel } from "./ComposerContextLabel";
 import { useAtomValue } from "@effect/atom-react";
 import { shortcutLabelForCommand } from "../keybindings";
+import { useEnvironment } from "../state/environments";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import type { EnvironmentId } from "@t3tools/contracts";
 import { PlusIcon, ScaleIcon } from "lucide-react";
@@ -11,14 +12,7 @@ import { T, useGT } from "gt-react";
 import { ADD_TO_MACHINE_LABEL_CLASS, type EnvironmentOption } from "./BranchToolbar.logic";
 import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { useComposerMenuProps } from "./chat/composerEventScope";
-import {
-  Select,
-  SelectGroup,
-  SelectGroupLabel,
-  SelectItem,
-  SelectPopup,
-  SelectValue,
-} from "./ui/select";
+import { Select, SelectGroup, SelectGroupLabel, SelectItem, SelectPopup } from "./ui/select";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 interface BranchToolbarEnvironmentSelectorProps {
@@ -53,6 +47,8 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
   );
   const activeEnvironment =
     availableEnvironments.find((env) => env.environmentId === environmentId) ?? null;
+  const savedEnvironment = useEnvironment(activeEnvironment ? null : environmentId);
+  const environmentLabel = activeEnvironment?.label ?? savedEnvironment?.label ?? gt`Run on`;
 
   const environmentItems = [
     ...(onAutoEnvironment
@@ -77,12 +73,10 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
           kind={activeEnvironment?.machine ?? "server"}
           className="size-3 shrink-0"
         />
-        <ComposerContextLabel>{activeEnvironment?.label ?? gt`Run on`}</ComposerContextLabel>
+        <ComposerContextLabel>{environmentLabel}</ComposerContextLabel>
       </span>
     );
-    return (
-      <SharedTooltipTrigger render={lockedRow} label={activeEnvironment?.label ?? gt`Run on`} />
-    );
+    return <SharedTooltipTrigger render={lockedRow} label={environmentLabel} />;
   }
 
   return (
@@ -112,7 +106,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
         }
         label={
           <>
-            {autoEnvironmentLabel ?? activeEnvironment?.label ?? gt`Run on`}
+            {autoEnvironmentLabel ?? environmentLabel}
             {shortcutLabel ? ` · ${shortcutLabel}` : null}
           </>
         }
@@ -125,9 +119,7 @@ export const BranchToolbarEnvironmentSelector = memo(function BranchToolbarEnvir
             className="size-3 shrink-0"
           />
         )}
-        <ComposerContextLabel>
-          <SelectValue />
-        </ComposerContextLabel>
+        <ComposerContextLabel>{autoEnvironmentLabel ?? environmentLabel}</ComposerContextLabel>
       </SharedTooltipTrigger>
       <SelectPopup alignItemWithTrigger={false} {...composerFloatingLayerProps}>
         <SelectGroup>

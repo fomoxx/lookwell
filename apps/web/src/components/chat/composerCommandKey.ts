@@ -34,6 +34,7 @@ import type { Dispatch, RefObject, SetStateAction } from "react";
  * Returns the editor's key handler; it reads the inputs captured by the render that built it.
  */
 export function composerCommandKeyHandler(input: {
+  readonly quickLaunch?: boolean | undefined;
   readonly keybindings: ChatComposerProps["keybindings"];
   readonly getShortcutContext: ChatComposerProps["getShortcutContext"];
   readonly sendShortcut: ChatComposerProps["settings"]["sendShortcut"];
@@ -231,6 +232,7 @@ export function composerCommandKeyHandler(input: {
   const onComposerCommandKey = (key: string, event: KeyboardEvent, isTaskItem = false) => {
     const submissionIntent = composerSubmissionIntentForKey({
       event,
+      quickLaunch: input.quickLaunch,
       keybindings,
       context: getShortcutContext(event.target),
       isSoftwareKeyboardOpen,

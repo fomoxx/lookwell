@@ -32,6 +32,10 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 
 Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
 
+## Overview
+
+Press `mod+g` to open **Overview** or return to the last thread you viewed (`overview.toggle`). The shortcut works in the composer. Use **Toggle Overview** in **Settings → Keybindings** to remap it on this client.
+
 ## Find
 
 - **Current thread** (`chat.find`, default `mod+f` outside terminals/previews): Searches all messages and plans in the thread (requires an up-to-date server). Use `Enter` / `Shift+Enter` to step through matches and `Esc` to close.
@@ -49,7 +53,7 @@ Keybindings are stored on the environment's machine at `~/.t3/userdata/keybindin
 
 ```json
 [
-  { "key": "mod+g", "command": "terminal.toggle" },
+  { "key": "mod+alt+g", "command": "terminal.toggle" },
   { "key": "mod+shift+g", "command": "terminal.new", "when": "terminalFocus" }
 ]
 ```

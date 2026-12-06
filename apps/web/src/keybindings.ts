@@ -75,16 +75,22 @@ function resolvePlatform(options: ShortcutMatchOptions | undefined): string {
   return options?.platform ?? navigator.platform;
 }
 
+function runtimeShortcutContext(platform: string) {
+  return {
+    isWeb: !isElectron,
+    isDesktop: isElectron,
+    isMac: isMacPlatform(platform),
+  };
+}
+
 function resolveContext(options: ShortcutMatchOptions | undefined): ShortcutMatchContext {
   return {
     terminalFocus: false,
     terminalOpen: false,
     previewFocus: false,
     previewOpen: false,
-    isWeb: !isElectron,
-    isDesktop: isElectron,
     editableFocus: false,
-    isMac: isMacPlatform(resolvePlatform(options)),
+    ...runtimeShortcutContext(resolvePlatform(options)),
     ...options?.context,
   };
 }
@@ -110,6 +116,57 @@ function matchesWhenClause(
 ): boolean {
   if (!whenAst) return true;
   return evaluateWhenNode(whenAst, context);
+}
+
+/** Returns a truth value or an identifier still needed to decide the expression. */
+function evaluatePartialWhen(
+  node: KeybindingWhenNode,
+  assigned: ReadonlyMap<string, boolean>,
+): boolean | string {
+  switch (node.type) {
+    case "identifier":
+      if (node.name === "true") return true;
+      if (node.name === "false") return false;
+      return assigned.get(node.name) ?? node.name;
+    case "not": {
+      const value = evaluatePartialWhen(node.node, assigned);
+      return typeof value === "boolean" ? !value : value;
+    }
+    case "and":
+    case "or": {
+      const decisive = node.type === "or";
+      const left = evaluatePartialWhen(node.left, assigned);
+      if (left === decisive) return decisive;
+      const right = evaluatePartialWhen(node.right, assigned);
+      if (right === decisive) return decisive;
+      return typeof left === "string" ? left : right;
+    }
+  }
+}
+
+export function keybindingWhenOverlaps(
+  left: KeybindingWhenNode | undefined,
+  right: KeybindingWhenNode | undefined,
+  platform: string,
+): boolean {
+  const assigned = new Map(Object.entries(runtimeShortcutContext(platform)));
+  let remainingDecisions = 1024;
+  function search(): boolean {
+    const a = left ? evaluatePartialWhen(left, assigned) : true;
+    if (a === false) return false;
+    const b = right ? evaluatePartialWhen(right, assigned) : true;
+    if (b === false) return false;
+    const next = typeof a === "string" ? a : b;
+    // Defer to the existing binding if a complex user expression exhausts the search.
+    if (next === true || remainingDecisions-- === 0) return true;
+    assigned.set(next, false);
+    if (search()) return true;
+    assigned.set(next, true);
+    const overlaps = search();
+    assigned.delete(next);
+    return overlaps;
+  }
+  return search();
 }
 
 export function shortcutConflictKey(

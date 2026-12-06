@@ -4,13 +4,13 @@ Use a separate thread for each task. Choose **New worktree** when a task needs i
 
 ## Start a thread
 
-- **Web and desktop**: **New thread** opens the project picker when you have multiple open projects (unless the sidebar is filtered to one project). `Shift`-click to start in the current project. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
+- **Web and desktop**. Press `Cmd/Ctrl+N` or `Cmd/Ctrl+Shift+O` (or use **+** in the bottom machine strip) to open **New thread** and choose a project. The chooser prefers the filtered project, then the current thread’s project, then your last-used project. In the sidebar and **Overview**, **New thread** under a single-project filter and **+** on a project open a draft page directly in the main pane (without a filter and with multiple projects, **New thread** opens the project picker; `Shift`-click opens a draft in the current project). Choose **Change project** inside Quick Launch to switch, or pick a machine when the project has multiple copies. Use the composer to write, attach files, or choose a worktree. **Send** (`Cmd/Ctrl+Enter`) starts the thread and leaves your current view in place. **Send and open** (`Cmd/Ctrl+Shift+Enter`) takes you to the new thread. Close the window to pick up the draft later. To reuse an existing worktree, choose **New thread in this worktree** from the branch toolbar.
 - **Mobile**: **New thread** uses the current, filtered, or last-opened project. Disable **Settings → General → Use last project** to pick every time.
 - **Defaults**: New threads inherit your last model and mode unless the project sets its own model default.
 
 ### Start without a project
 
-Threads don't require a project. Pick **No project** (or press `mod+alt+n` on web/desktop) to start a scratch thread in `~/.t3/scratch/<date>-<slug>-<id>`.
+Choose **No project** in **New thread**, then choose an online machine. In wide web and desktop windows, `Cmd/Ctrl+Alt+N` opens Quick Launch with **No project** selected. On narrow web screens the same shortcut opens the scratch composer directly. Each thread starts in its own folder under `~/.t3/scratch/` on the selected machine.
 
 - Deleting a scratch thread leaves its folder on disk.
 - Git branch, worktree, and diff controls are hidden (and scratch threads are unavailable if your T3 data directory itself is inside a Git repo).
@@ -38,15 +38,23 @@ If a turn fails because its workspace folder is missing, T3 pauses sending and s
 - **Undo** (web/desktop): Unpinning, settling, snoozing, archiving, or discarding a draft shows a 5-second **Undo** toast (`mod+z`).
 - **Titles**: Choose **Regenerate title** from a thread's menu, or customize title style in **Settings → Threads → Text generation → Thread title instructions** (global or per-project).
 
+### Find work in the sidebar
+
+On web and desktop, press `Cmd/Ctrl+G` to toggle **Overview** and return to the last thread you viewed. The shortcut works in the composer and leaves the key to the terminal when it has focus. In wide windows, you can also click the floating **Overview** button; drag it anywhere and it stays there on this device. In a narrow browser window, open the sidebar and choose **Overview** in its footer.
+
+**Waiting for you** gathers threads that need a reply, approval, or attention for an error, woke from a snooze, or have a completed run waiting for follow-up. Unread completions stand out visually until opened, and opened completed or failed runs stay in **Waiting for you** until you reply, snooze, or **Settle** them (right from the queue row, the chat header, or the thread row). **In progress** shows active work, including threads waiting on delegated runs, with elapsed time when available. Project cards preview recent threads (and expand in place), and **+** on a machine or project card opens Quick Launch with that target preselected.
+
+Choose **All** or a project tab in the top bar to filter the sidebar without changing **Overview** or leaving your active thread. Tabs show how many threads need you, and connected machines appear in **Overview** and the bottom status bar so you can filter by machine, check live resource usage, or start a new thread on a specific machine from the status bar.
+
+Use **Settle** (in the chat header, an Overview queue row, or the sidebar row) to move a thread out of its project list, or **Snooze** in the chat header or thread row to set it aside until later. You can find settled threads under **Settled** and choose **Un-settle** to put them back.
+
 ### Working section (beta)
 
-Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running—or waiting on subagents, watched PRs, or monitors—collapse into a **Working** section below Active, and return to the top of Active when they finish, fail, or need input.
-
-While enabled, Active is sorted by most recent return (manual reordering is paused until you turn it off).
+Enabled by default (**Settings → General → Working section**, per device). Unpinned threads that are actively running or waiting on subagents, watched PRs, or monitors collapse into a **Working** section below Active. They return to the top of Active when they finish, fail, or need input. While enabled, Active is sorted by most recent return and manual reordering is paused.
 
 ### Group threads by project (beta)
 
-Enable **Settings → Labs → Boring sidebar (group by project)** on web/desktop (per device) to group active threads into collapsible project folders. Pinned threads stay above; Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled (dragging a thread onto the composer still works).
+Enable **Settings → Labs → Boring sidebar (group by project)** on web or desktop to group active threads into collapsible project folders. Pinned threads stay above. Snoozed and Settled stay below. In this mode, the Working section and sidebar drag-reordering are disabled. Dragging a thread onto the composer still works.
 
 ## Settle, snooze, and archive
 

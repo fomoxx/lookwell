@@ -123,6 +123,15 @@ export function resolveSidebarProjectScopeKeys(input: {
   ];
 }
 
+export function resolveSidebarScopedProjectGroups(
+  groups: ReadonlyArray<SidebarProjectSnapshot>,
+  scopeKeys: readonly string[],
+): SidebarProjectSnapshot[] {
+  return scopeKeys.flatMap(
+    (key) => groups.find((group) => group.projectKey === key && !group.archived) ?? [],
+  );
+}
+
 export function buildPhysicalToLogicalProjectKeyMap(input: {
   projects: ReadonlyArray<Project>;
   settings: ProjectGroupingSettings;

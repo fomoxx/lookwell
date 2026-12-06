@@ -129,6 +129,10 @@ export function useHiddenThreadKeys(): ReadonlySet<string> {
   return useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
 }
 
+export function readHiddenThreadKeys(): ReadonlySet<string> {
+  return appAtomRegistry.get(environmentThreadShells.hiddenThreadKeysAtom);
+}
+
 /** Thread shells minus those the tag filter hides, for lists that show threads to the user. */
 export function useVisibleThreadShells(enabled = true): ReadonlyArray<EnvironmentThreadShell> {
   return useAtomValue(

@@ -417,6 +417,7 @@ export interface ChatComposerHandle {
 }
 
 export interface ChatComposerProps {
+  quickLaunch?: boolean | undefined;
   composerDraftTarget: ScopedThreadRef | DraftId;
   environmentId: EnvironmentId;
   canOperateThread: boolean;
@@ -2552,6 +2553,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     onKeyDown: (event) => {
       const intent = composerSubmissionIntentForKey({
         event,
+        quickLaunch: props.quickLaunch,
         keybindings,
         context: getShortcutContext(event.target),
         isSoftwareKeyboardOpen,
@@ -2591,6 +2593,9 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
     );
   };
   const handleSubmitMessageStable = useStableCallback(handleSubmitMessage);
+  const handleSubmitAndOpen = useStableCallback((event: React.MouseEvent<HTMLButtonElement>) => {
+    submitComposer(event, "auto", "open");
+  });
   const submitCitationAndSend = () => {
     return submitComposer(
       undefined,
@@ -2704,6 +2709,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
       return true;
     }
     return composerCommandKeyHandler({
+      quickLaunch: props.quickLaunch,
       keybindings,
       getShortcutContext,
       sendShortcut: settings.sendShortcut,
@@ -4250,7 +4256,10 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     buildContextClipboardFragment={buildContextClipboardFragmentStable}
                     importContextFragment={importContextFragmentStable}
                     skills={selectedProviderSkills}
-                    className={cn(showMobilePendingAnswerActions && "max-sm:pb-12")}
+                    className={cn(
+                      props.quickLaunch && "min-h-[calc(4lh+--spacing(2))]",
+                      showMobilePendingAnswerActions && "max-sm:pb-12",
+                    )}
                     onChange={onPromptChangeStable}
                     onCommandKeyDown={onComposerCommandKeyStable}
                     onPageScrollKeyDown={onPageScrollKeyDown}
@@ -4404,6 +4413,7 @@ export const ChatComposer = memo(function ChatComposer(props: ChatComposerProps)
                     preserveComposerFocusOnPointerDown={isMobileViewport}
                     isEditingQueuedMessage={isEditingQueuedMessage}
                     onSubmitMessage={handleSubmitMessageStable}
+                    onSubmitAndOpen={props.quickLaunch ? handleSubmitAndOpen : undefined}
                     onResume={onResume}
                     onPreviousPendingQuestion={onPreviousActivePendingUserInputQuestion}
                     onInterrupt={handleInterruptPrimaryActionStable}

@@ -6,7 +6,7 @@ import {
   type PointerEventHandler,
   type ReactNode,
 } from "react";
-import { msg, useGT, useMessages } from "gt-react";
+import { T, msg, useGT, useMessages } from "gt-react";
 import {
   CheckIcon,
   ChevronLeftIcon,
@@ -22,6 +22,7 @@ import { cn, isMacPlatform } from "~/lib/utils";
 import { useShortcutModifierState } from "../../shortcutModifierState";
 import { StageBackdropButtonArt, useSidebarStageBackdropVariant } from "../SidebarStageBackdrop";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { Spinner } from "../ui/spinner";
 import { Tooltip, TooltipPopup, TooltipTrigger } from "../ui/tooltip";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -63,6 +64,7 @@ interface ComposerPrimaryActionsProps {
   preserveComposerFocusOnPointerDown?: boolean;
   isEditingQueuedMessage?: boolean;
   onSubmitMessage?: MouseEventHandler<HTMLButtonElement>;
+  onSubmitAndOpen?: MouseEventHandler<HTMLButtonElement> | undefined;
   onResume?: () => void;
   onPreviousPendingQuestion: () => void;
   onInterrupt: () => void;
@@ -254,6 +256,7 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
   preserveComposerFocusOnPointerDown = false,
   isEditingQueuedMessage = false,
   onSubmitMessage,
+  onSubmitAndOpen,
   onResume,
   onPreviousPendingQuestion,
   onInterrupt,
@@ -432,6 +435,43 @@ export const ComposerPrimaryActions = memo(function ComposerPrimaryActions({
         : submitLabel);
 
   const isBusyOrHeld = isSendBusy || isSendHeld;
+  if (onSubmitAndOpen) {
+    const disabled =
+      isBusyOrHeld || isSendDisabled || isEnvironmentUnavailable || !hasSendableContent;
+    const mac = isMacPlatform(navigator.platform);
+    return (
+      <>
+        {children}
+        <div className="flex shrink-0 flex-wrap justify-end gap-1.5">
+          <Button
+            type="button"
+            size="sm"
+            variant="outline"
+            disabled={disabled}
+            onClick={onSubmitAndOpen}
+          >
+            <T>Send and open</T>
+            <Kbd aria-hidden="true" className="max-sm:hidden">
+              {mac ? "⇧⌘↵" : "Ctrl+Shift+↵"}
+            </Kbd>
+          </Button>
+          <Button
+            type="button"
+            size="sm"
+            disabled={disabled}
+            onClick={onSubmitMessage}
+            aria-busy={isBusyOrHeld || undefined}
+          >
+            {isBusyOrHeld ? <Spinner size="sm" aria-hidden="true" /> : null}
+            <T>Send</T>
+            <Kbd aria-hidden="true" className="max-sm:hidden">
+              {mac ? "⌘↵" : "Ctrl+↵"}
+            </Kbd>
+          </Button>
+        </div>
+      </>
+    );
+  }
   const sendButton = (
     <button
       type={showResume ? "button" : "submit"}

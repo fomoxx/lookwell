@@ -6,6 +6,7 @@ import { describe, expect, it } from "vite-plus/test";
 import { AsyncResult } from "effect/reactivity";
 import {
   hasUnseenCompletion,
+  resolveThreadListRowStatus,
   resolveThreadListStatus,
   shouldRecedeThreadListRow,
 } from "@t3tools/client-runtime/state/thread-status";
@@ -14,6 +15,7 @@ import {
   resolveScopedNewThreadProjectRef,
   deleteSelectedThreadEntries,
   getFallbackThreadIdAfterDelete,
+  isSidebarWaiting,
   pinOrderKeyBetween,
   resolveSidebarSweepKeys,
   resolveThreadStatusPill,
@@ -103,6 +105,36 @@ describe("withoutRemovedCheckout", () => {
     { why: "a removed worktree", thread: worktree, isRepo: false, project: null, to: removed },
   ])("$why", ({ thread, isRepo, project, to }) => {
     expect(withoutRemovedCheckout(thread, { isRepo }, project)).toEqual(to);
+  });
+});
+
+describe("sidebar attention queue", () => {
+  it("marks unread completed runs as waiting and clears them once visited", () => {
+    const completedAt = "2026-12-05T04:50:00.000Z";
+    const unseen = makeThreadFixture({
+      environmentId: localEnvironmentId,
+      runtime: null,
+      latestRun: { ...makeLatestRun(), status: "completed", completedAt },
+      lastVisitedAt: "2026-12-05T04:49:00.000Z",
+    });
+    const seen = { ...unseen, lastVisitedAt: completedAt };
+    const approval = { ...seen, hasPendingApprovals: true };
+    const needsInput = { ...seen, hasPendingUserInput: true };
+
+    expect(hasUnseenCompletion(unseen)).toBe(true);
+    expect(isSidebarWaiting(resolveThreadListRowStatus(unseen), hasUnseenCompletion(unseen))).toBe(
+      true,
+    );
+    expect(hasUnseenCompletion(seen)).toBe(false);
+    expect(isSidebarWaiting(resolveThreadListRowStatus(seen), hasUnseenCompletion(seen))).toBe(
+      false,
+    );
+    expect(
+      isSidebarWaiting(resolveThreadListRowStatus(approval), hasUnseenCompletion(approval)),
+    ).toBe(true);
+    expect(
+      isSidebarWaiting(resolveThreadListRowStatus(needsInput), hasUnseenCompletion(needsInput)),
+    ).toBe(true);
   });
 });
 

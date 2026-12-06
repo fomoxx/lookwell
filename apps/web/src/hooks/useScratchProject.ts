@@ -14,6 +14,7 @@ import { msg } from "gt-react";
 import { useContext } from "react";
 
 import { stackedThreadToast, toastManager } from "~/components/ui/toast";
+import type { DraftId } from "~/composerDraftStore";
 import { m } from "~/i18n/messages";
 import {
   type EnvironmentPresentation,
@@ -65,13 +66,14 @@ export function createScratchProjectActions(input: {
   const openScratchProject = async (
     environmentId: EnvironmentId,
     failureTitle = m(msg("Could not start without a project")),
+    signal?: AbortSignal,
   ): Promise<EnvironmentProject | null> => {
     const command = projectEnvironment.openScratch;
     const result = await runAtomCommand(
       input.registry,
       command,
       { environmentId, input: {} },
-      { label: command.label, reportFailure: false, reportDefect: true },
+      { label: command.label, reportFailure: false, reportDefect: true, signal },
     );
     if (result._tag === "Success") return result.value;
     if (!isAtomCommandInterrupted(result)) {
@@ -80,15 +82,20 @@ export function createScratchProjectActions(input: {
     return null;
   };
 
-  const startScratchThread = async (environmentId: EnvironmentId) => {
-    const project = await openScratchProject(environmentId);
-    if (project) {
-      await input
-        .handleNewThread(scopeProjectRef(project.environmentId, project.id))
-        .catch((error: unknown) =>
-          reportScratchFailure(m(msg("Could not start without a project")), error),
-        );
-    }
+  const startScratchThread = async (
+    environmentId: EnvironmentId,
+    options?: { readonly independentDraftId: DraftId; readonly signal: AbortSignal },
+  ) => {
+    const project = await openScratchProject(environmentId, undefined, options?.signal);
+    if (!project || options?.signal.aborted) return;
+    await input
+      .handleNewThread(
+        scopeProjectRef(project.environmentId, project.id),
+        options ? { independentDraftId: options.independentDraftId, envMode: "local" } : undefined,
+      )
+      .catch((error: unknown) =>
+        reportScratchFailure(m(msg("Could not start without a project")), error),
+      );
   };
 
   return { scratchWorkspaceRootFor, scratchEnvironmentId, openScratchProject, startScratchThread };

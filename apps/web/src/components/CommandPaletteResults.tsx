@@ -267,7 +267,7 @@ function CommandPaletteResultRow(props: {
 }) {
   const shortcutLabel = props.item.shortcutCommand
     ? shortcutLabelForCommand(props.keybindings, props.item.shortcutCommand)
-    : null;
+    : props.item.shortcutLabel;
 
   return (
     <CommandItem

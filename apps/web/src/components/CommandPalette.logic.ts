@@ -235,6 +235,7 @@ export interface CommandPaletteItem {
   readonly titleLeadingContent?: ReactNode;
   readonly titleTrailingContent?: ReactNode;
   readonly shortcutCommand?: KeybindingCommand;
+  readonly shortcutLabel?: string | null;
   readonly secondary?: boolean;
 }
 

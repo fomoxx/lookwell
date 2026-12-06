@@ -7,6 +7,12 @@ import {
   type VisibleThreadListThread,
 } from "@t3tools/client-runtime/state/thread-list";
 
+declare module "@tanstack/react-router" {
+  interface HistoryState {
+    preserveSidebarProjectScope?: boolean;
+  }
+}
+
 // AppSidebarLayout owns this so drawer and Settings remounts preserve the chosen project scope.
 // Only route changes may widen that scope; scroll position is lost on remount.
 // Leaving Settings commits the router's location before its matches, briefly hiding thread params.
@@ -87,6 +93,7 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   readonly routeKey: string | null;
   readonly routeKeyInPlace: boolean;
   readonly isSearching: boolean;
+  readonly preserveProjectScope?: boolean;
   readonly scopedProjectKeys: ReadonlySet<string> | null;
   readonly delegatedUnderParent: ReadonlySet<string>;
   readonly findThread: (key: string) => T | undefined;
@@ -94,6 +101,10 @@ export function resolveSidebarRouteReveal<T extends RevealableThread>(input: {
   const { reveal, routeKey, isSearching, scopedProjectKeys, delegatedUnderParent, findThread } =
     input;
   const pendingKey = pendingSidebarRouteReveal(reveal, routeKey, input.routeKeyInPlace);
+  if (input.preserveProjectScope && routeKey !== null) {
+    completeSidebarRouteReveal(reveal);
+    return { pendingKey: null, widensScope: false };
+  }
   // Search results replace the thread list; the reveal waits for it to return.
   const thread = pendingKey === null || isSearching ? undefined : findThread(pendingKey);
   const widensScope =

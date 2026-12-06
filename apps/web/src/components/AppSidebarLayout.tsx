@@ -34,6 +34,7 @@ import { selectThreadTerminalUiState, useTerminalUiStateStore } from "../termina
 import { cn, isMacPlatform } from "../lib/utils";
 import { primaryServerKeybindingsAtom } from "../state/server";
 import { useClientSettings, useEnvironmentIdentificationMode } from "../hooks/useSettings";
+import { SidebarOverviewProvider } from "../hooks/useSidebarOverview";
 import {
   PanelAnimationSuppressionProvider,
   usePanelAnimationSettings,
@@ -41,6 +42,8 @@ import {
 } from "../panelAnimations";
 import { BackgroundThreadAnnouncer } from "./BackgroundThreadAnnouncer";
 import { HistorySwipeNavigation } from "./HistorySwipeNavigation";
+import { MachineStatusBar } from "./MachineStatusBar";
+import { OverviewLauncher } from "./OverviewLauncher";
 import ThreadSidebar from "./Sidebar";
 import { SidebarBrandWidthProbe } from "./sidebar/SidebarChrome";
 import { isAppModalPage } from "./sidebar/mainAppLocation";
@@ -440,6 +443,7 @@ export function AppSidebarLayout({
     renderedPathname,
     panelAnimationsActive,
   );
+  const appModalOpen = useLocation({ select: (location) => isAppModalPage(location.pathname) });
   const routePanelAnimationsActive = panelAnimationsActive && !panelAnimationsSuppressed;
   const isMacosDesktop = isElectron && isMacPlatform(navigator.platform);
   const [sidebarWidth, setSidebarWidth] = useState(readInitialThreadSidebarWidth);
@@ -472,10 +476,10 @@ export function AppSidebarLayout({
     ...windowControlsInsetStyle,
   } as CSSProperties;
 
-  return (
+  const layout = (
     <PanelAnimationSuppressionProvider value={panelAnimationsSuppressed}>
       <SidebarProvider
-        className="h-dvh! min-h-0!"
+        className="h-[calc(100dvh-var(--app-status-bar-height))]! min-h-0! [--app-status-bar-height:0px] [&:has(>[data-machine-status-bar])]:[--app-status-bar-height:24px] [&>[data-slot=sidebar-inset]]:max-h-full"
         data-panel-animations={routePanelAnimationsActive ? "true" : "false"}
         storageKey="chat_thread_sidebar_open"
         style={sidebarProviderStyle}
@@ -486,6 +490,7 @@ export function AppSidebarLayout({
             <Sidebar
               side="left"
               collapsible="offcanvas"
+              className="data-[slot=sidebar-container]:h-[calc(100svh-var(--app-status-bar-height))]"
               data-app-sidebar=""
               {...sidebarArea}
               role="navigation"
@@ -508,10 +513,13 @@ export function AppSidebarLayout({
           </>
         ) : null}
         {children}
+        <MachineStatusBar visible={showSidebar && !appModalOpen} />
+        {showSidebar ? <OverviewLauncher visible={!appModalOpen} /> : null}
         <BackgroundThreadAnnouncer />
         <SidebarControl showSidebar={showSidebar} />
         {isElectron ? <HistorySwipeNavigation /> : null}
       </SidebarProvider>
     </PanelAnimationSuppressionProvider>
   );
+  return showSidebar ? <SidebarOverviewProvider>{layout}</SidebarOverviewProvider> : layout;
 }

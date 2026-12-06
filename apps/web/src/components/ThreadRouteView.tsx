@@ -4,7 +4,7 @@ import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entitie
 import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
-import { Link, Navigate, useNavigate, useRouterState } from "@tanstack/react-router";
+import { Link, Navigate, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
 import { T } from "gt-react";
 import { useEffect, useState } from "react";
 
@@ -13,19 +13,24 @@ import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundT
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
 import { SidebarInset } from "./ui/sidebar";
+import { ProjectTabBar } from "./ProjectTabBar";
+import { forgetOverviewThread, useRememberOverviewThread } from "./projectOverviewNavigation";
+import { useSidebarOverview } from "../hooks/useSidebarOverview";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
 import {
   useEnvironmentThreadRefs,
   useAnyEnvironmentHiding,
+  useHiddenThreadKeys,
   useQuietThreadShell,
 } from "../state/entities";
 import { environmentUnreachableAtom } from "../state/presentation";
 import { appAtomRegistry } from "../rpc/atomRegistry";
 import { useEnvironmentShellStatus } from "../state/shell";
-import { environmentThreadShells, threadFamilies, useEnvironmentThread } from "../state/threads";
+import { threadFamilies, useEnvironmentThread } from "../state/threads";
 import {
   buildThreadRouteParams,
+  isThreadHiddenByTagFilter,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
   type ThreadRouteTarget,
@@ -63,7 +68,8 @@ export function ThreadRouteView({
   background?: boolean;
 }) {
   const navigate = useNavigate();
-  // Matches still name the thread being left while a navigation away from it loads.
+  const router = useRouter();
+  const overview = useSidebarOverview();
   const navigating = useRouterState({ select: (state) => state.isLoading });
   const draftId = target.kind === "draft" ? target.draftId : null;
   const draftSession = useComposerDraftStore((store) =>
@@ -118,7 +124,7 @@ export function ThreadRouteView({
     unlistedThreadRef?.threadId ?? null,
   );
   useOpenThreadFamily(serverThreadRef, bootstrapComplete && unlistedThreadRef !== null);
-  const hiddenKeys = useAtomValue(environmentThreadShells.hiddenThreadKeysAtom);
+  const hiddenKeys = useHiddenThreadKeys();
   const unlistedThread = Option.getOrNull(Option.map(unlistedThreadDetail.data, (p) => p.thread));
   const unlistedParentKey =
     unlistedThreadRef === null || unlistedThread === null
@@ -129,7 +135,8 @@ export function ThreadRouteView({
   );
   const hidingAnywhere = useAnyEnvironmentHiding();
   const draftRedirectShell = useQuietThreadShell(draftRedirect ?? null);
-  const hiddenByTagFilter = serverThreadRef !== null && hiddenKeys.has(threadKey(serverThreadRef));
+  const hiddenByTagFilter =
+    serverThreadRef !== null && isThreadHiddenByTagFilter(serverThreadRef, hiddenKeys);
   // Cached detail can predate a tag or an archive, so while hiding an off-shell thread opens only
   // as the child of a loaded, visible parent (lineage never changes); anything else stays closed.
   const offShellBlocked =
@@ -149,19 +156,29 @@ export function ThreadRouteView({
     environmentUnreachable,
   });
   const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
+  const showServerThread =
+    !hiddenByTagFilter &&
+    !offShellBlocked &&
+    (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null));
+  useRememberOverviewThread(showServerThread && !background ? serverThreadRef : null);
 
-  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- clears pending file drops and navigates the router home once a server thread is confirmed missing
+  // Wait for the shell before rejecting an unlisted thread by tag visibility.
+  const rejectedByFilter =
+    renderState !== "unreachable" &&
+    (hiddenByTagFilter || (offShellBlocked && bootstrapComplete && unlistedThread !== null));
+
+  // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- forgets rejected threads and leaves confirmed missing routes
   useEffect(() => {
-    if (target.kind !== "server" || !bootstrapComplete) {
-      return;
-    }
-    if (renderState === "missing") {
-      const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
-      clearPendingFileDropsForThread(target.threadRef);
-      // A navigation under way, such as archive opening the project's draft, is not replaced.
-      if (environmentHasAnyThreads && !background && !navigating) {
-        void navigate({ to: "/", replace: true });
-      }
+    if (serverThreadRef === null) return;
+    const missing = bootstrapComplete && renderState === "missing";
+    if (!missing && (background || !rejectedByFilter)) return;
+    forgetOverviewThread(router, serverThreadRef);
+    if (!missing) return;
+
+    const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
+    clearPendingFileDropsForThread(serverThreadRef);
+    if (environmentHasAnyThreads && !background && !rejectedByFilter && !navigating) {
+      void navigate({ to: "/", replace: true });
     }
   }, [
     background,
@@ -169,8 +186,10 @@ export function ThreadRouteView({
     environmentHasAnyThreads,
     navigate,
     navigating,
+    rejectedByFilter,
     renderState,
-    target,
+    router,
+    serverThreadRef,
   ]);
 
   let view: React.ReactNode = null;
@@ -229,12 +248,9 @@ export function ThreadRouteView({
     }
   } else if (renderState === "unreachable") {
     view = <UnreachableEnvironmentState />;
-  } else if (hiddenByTagFilter) {
+  } else if (rejectedByFilter) {
     redirect = <Navigate to="/" replace />;
-  } else if (offShellBlocked) {
-    // Before the shell bootstraps, a listed visible thread can still look off-shell.
-    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
-  } else if (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null)) {
+  } else if (showServerThread) {
     view = (
       <ChatView
         key={nextHandoffKey?.key}
@@ -247,9 +263,11 @@ export function ThreadRouteView({
 
   return (
     <SidebarInset
-      className="h-svh min-h-0 overflow-hidden overscroll-y-none md:h-dvh"
+      className="h-svh min-h-0 overflow-hidden overscroll-y-none data-project-workspace:[--workspace-chat-controls-top:calc(var(--workspace-controls-top)+var(--workspace-topbar-height))] md:h-dvh"
       inert={background}
+      data-project-workspace={!background ? "" : undefined}
     >
+      {background ? null : <ProjectTabBar overview={overview} />}
       <BackgroundThreadContext value={background}>
         <HiddenThreadContext value={background}>{view}</HiddenThreadContext>
       </BackgroundThreadContext>

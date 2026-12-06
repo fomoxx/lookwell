@@ -174,6 +174,14 @@ const browserTestProject = {
         pointerUp: async ({ page }) => {
           await page.mouse.up();
         },
+        setDefaultFontSize: async ({ page }, size: number) => {
+          const session = await page.context().newCDPSession(page);
+          try {
+            await session.send("Page.setFontSizes", { fontSizes: { standard: size } });
+          } finally {
+            await session.detach();
+          }
+        },
       },
     },
   },
@@ -380,7 +388,7 @@ function bootstrapTitlePlugin(): Plugin {
         hostedAppChannel: configuredHostedAppChannel,
         development,
       });
-      const title = formatAppDisplayName({ baseName: "T3 Code", stageLabel });
+      const title = formatAppDisplayName({ baseName: "Lookwell", stageLabel });
       return html.replace(/<title>[^<]*<\/title>/, `<title>${title}</title>`);
     },
   };

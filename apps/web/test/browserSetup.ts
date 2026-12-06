@@ -11,6 +11,8 @@ declare module "vite-plus/test/browser" {
     pointerDown: () => Promise<void>;
     /** Defined in vite.config.ts. Releases the primary button. */
     pointerUp: () => Promise<void>;
+    /** Sets Chromium's default font size, which also controls rem media queries. */
+    setDefaultFontSize: (size: number) => Promise<void>;
   }
 }
 

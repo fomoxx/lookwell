@@ -1,4 +1,5 @@
 import { scopeThreadRef } from "@t3tools/client-runtime/environment";
+import { threadKey } from "@t3tools/client-runtime/state/entities";
 import type { EnvironmentShellStatus } from "@t3tools/client-runtime/state/shell";
 import type { EnvironmentThreadState } from "@t3tools/client-runtime/state/threads";
 import type { EnvironmentId, ScopedThreadRef, ThreadId } from "@t3tools/contracts";
@@ -27,6 +28,10 @@ export function isThreadRouteSnapshotAuthoritative(
   status: EnvironmentShellStatus | null | undefined,
 ): boolean {
   return status === "live";
+}
+
+export function isThreadHiddenByTagFilter(ref: ScopedThreadRef, hiddenKeys: ReadonlySet<string>) {
+  return hiddenKeys.has(threadKey(ref));
 }
 
 export function resolveThreadRouteRenderState(input: {

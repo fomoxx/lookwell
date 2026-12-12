@@ -15,23 +15,23 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/lookwell/overview-dark.png" />
-  <img src="./.github/lookwell/overview-light.png" width="100%" alt="Lookwell Overview: sidebar of threads, stat strip, a waiting queue with message excerpts, machines with CPU and RAM, running threads with elapsed bars, and a project matrix" />
+  <img src="./.github/lookwell/overview-light.png" width="100%" alt="Lookwell Overview with thread activity, token usage and machine load above the waiting and running queues" />
 </picture>
 
 ## Why
 
 Once I had ten or more agents working at the same time, the agents stopped being the bottleneck. I was. Threads sat finished or blocked on a question for half an hour because nothing told me which one needed me first, or what it was asking.
 
-Lookwell reworks the web client around that one question: **what is waiting on me, and can I deal with it without opening every thread?**
+Lookwell gives me one place to see what needs my attention. I open a thread, answer there, then press `Ctrl+G` (`⌘G` on Mac) to return to Overview and pick the next one.
 
 ## What it adds
 
-- **Overview command deck.** A stat strip (waiting, in progress, average time agents wait on you, finished today, machines online), a waiting queue sorted by urgency, the machines rail, running threads and a compact project matrix.
-- **Decide without opening.** Each waiting row shows the agent's latest message or error, how long it has waited, its branch and pull request.
-- **Keyboard triage.** `J`/`K` move through the queue, `Enter` opens, `E` settles (with Undo).
-- **Quiet detection.** Running threads show elapsed bars and are flagged when they have been silent for 15 minutes.
+- **Waiting queue.** See the newest requests first. Filter by type or wait time and group counts by project, model or machine. Reading a completed thread keeps it in the queue until you settle it.
+- **Keyboard shortcuts.** Press `1`–`9` to open a numbered thread, or use `J`/`K` to move and `Enter` to open. Press `E` on a focused row to settle it. You can undo this.
+- **Activity and usage.** Compare thread activity with token usage on a shared timeline over 24 hours, 7 days or 30 days. Completion and failure counts use the latest run of each loaded thread, including settled threads.
+- **Machine load.** Select a machine to filter Overview by host. Running threads are flagged after 15 minutes of silence.
 - **Remaining quota at a glance.** The status bar shows each provider's weekly limit next to live CPU and RAM per machine.
-- **Floating Overview launcher.** Drag it anywhere; it remembers its spot on each device, and Overview grows out of it and shrinks back.
+- **Floating Overview launcher.** Drag the cat to a convenient spot. It remembers its position on each device and hides while Overview is open.
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/lookwell/status-bar-dark.png" />

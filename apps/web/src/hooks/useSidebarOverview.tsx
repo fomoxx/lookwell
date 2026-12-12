@@ -69,9 +69,6 @@ function useBuildSidebarOverview() {
   const connectedEnvironmentIds = useConnectedEnvironmentIds();
   const wakeClock = useSnoozeWakeClock(threads);
   const [selectedMachineId, setSelectedMachineId] = useState<EnvironmentId | null>(null);
-  const [expandedProjectKeys, setExpandedProjectKeys] = useState<ReadonlySet<string>>(
-    () => new Set(),
-  );
   const overview = buildProjectOverview({
     groups,
     projectOrder,
@@ -120,14 +117,6 @@ function useBuildSidebarOverview() {
     environments.some((environment) => environment.environmentId === selectedMachineId)
       ? selectedMachineId
       : null;
-  const toggleProjectExpanded = (key: string) => {
-    setExpandedProjectKeys((previous) => {
-      const next = new Set(previous);
-      if (next.has(key)) next.delete(key);
-      else next.add(key);
-      return next;
-    });
-  };
   return {
     ...overview,
     projectGroups: groups,
@@ -135,8 +124,6 @@ function useBuildSidebarOverview() {
     selectedMachineId: effectiveMachineId,
     selectProject: selectSidebarOverviewProject,
     selectMachine: setSelectedMachineId,
-    expandedProjectKeys,
-    toggleProjectExpanded,
     moveProject,
   };
 }

@@ -433,21 +433,45 @@
         position: relative;
         z-index: 1;
         display: flex;
+        flex-direction: column;
         align-items: center;
         justify-content: center;
-        width: 96px;
-        height: 96px;
+        gap: 10px;
+        color: var(--lookwell-face);
+        font-size: 19px;
+        font-weight: 650;
+        letter-spacing: -0.045em;
+      }
+
+      :root {
+        --lookwell-face: #273949;
+        --lookwell-eyes: #ffecd6;
+        --lookwell-spark: #39ae93;
+      }
+
+      html.dark {
+        --lookwell-face: #bcebdc;
+        --lookwell-eyes: #223440;
+        --lookwell-spark: #ffdfac;
+      }
+
+      html[data-theme-id] {
+        --lookwell-face: var(--boot-foreground);
+        --lookwell-eyes: var(--boot-background);
+        --lookwell-spark: var(--boot-accent);
       }
 
       #boot-shell-logo {
-        width: 64px;
-        height: 64px;
-        object-fit: contain;
+        width: 58px;
+        height: 52px;
+        overflow: visible;
       }
 
       #boot-shell-progress {
         position: absolute;
-        top: 100%;
+        top: calc(100% + 16px);
+        margin: 0;
+        letter-spacing: normal;
         width: min(360px, 80vw);
         text-align: center;
         font: 13px system-ui;
@@ -695,8 +719,24 @@
   <body>
     <div id="root">
       <div id="boot-shell">
-        <div id="boot-shell-card" aria-label="Lookwell splash screen">
-          <img id="boot-shell-logo" src="/apple-touch-icon.png" alt="Lookwell" />
+        <div id="boot-shell-card">
+          <svg id="boot-shell-logo" viewBox="0 0 58 52" aria-hidden="true" fill="currentColor">
+            <path
+              d="M3 32 4 7q.2-3.9 3.3-1.5L17 14q10-2 20 0l9-9q2.8-2.5 3.6 1.3L53 22q4 5 4 11c0 12-10 18-26 18h-5C11 51 3 45 3 32Z"
+            />
+            <g fill="var(--lookwell-eyes)">
+              <ellipse cx="21" cy="30" rx="6.7" ry="7.2" />
+              <ellipse cx="41" cy="30" rx="6.7" ry="7.2" />
+              <path d="M29 38.5h4q1.5 0 .6 1.2l-2 2.5q-.6.8-1.2 0l-2-2.5q-.9-1.2.6-1.2Z" />
+            </g>
+            <ellipse cx="24" cy="29.5" rx="2.8" ry="3.5" />
+            <ellipse cx="44" cy="29.5" rx="2.8" ry="3.5" />
+            <path
+              fill="var(--lookwell-spark)"
+              d="M59 -2Q60 4 65 5Q60 6 59 12Q58 6 53 5Q58 4 59 -2Z"
+            />
+          </svg>
+          <span>Lookwell</span>
           <p id="boot-shell-progress" role="status" aria-live="polite"></p>
         </div>
       </div>

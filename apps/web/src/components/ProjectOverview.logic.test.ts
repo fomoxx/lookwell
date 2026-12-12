@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, MessageId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { NO_HIDDEN_THREADS } from "@t3tools/client-runtime/state/threads";
@@ -15,7 +15,10 @@ import {
   buildProjectOverview,
   findLastVisitedThread,
   findRecentOverviewThread,
-  overviewExcerpt,
+  overviewActivity,
+  overviewBreakdown,
+  overviewWaitKind,
+  overviewWaitAge,
   overviewPageRows,
   overviewRunningTimestamp,
   rememberOverviewProjectOrder,
@@ -138,12 +141,7 @@ describe("project overview", () => {
     expect(overviewRunningTimestamp(rows.running[0]!.entry.thread)).toBe(
       "2026-11-01T11:42:00.000Z",
     );
-    expect(rows.projects[0]?.entries).toEqual([]);
-    expect(rows.projects[0]?.running).toBe(2);
-    expect(rows.projects[1]?.entries.map(({ key }) => key)).toEqual([
-      "primary:newer-idle",
-      "primary:idle",
-    ]);
+    expect(rows.totalCount).toBe(9);
   });
 
   it("keeps persisted positions across activity, appends new tabs, and hides missing ones", () => {
@@ -319,7 +317,7 @@ describe("findLastVisitedThread", () => {
 });
 
 describe("overviewPageRows filtering and unread completion", () => {
-  it("filters by project and machine, preserves scoped machine counts, and sorts waiting by urgency", () => {
+  it("filters by machine across projects and keeps read results waiting, newest first", () => {
     const primary = EnvironmentId.make("primary");
     const remote = EnvironmentId.make("remote");
     const now = "2026-11-02T12:00:00.000Z";
@@ -505,60 +503,68 @@ describe("overviewPageRows filtering and unread completion", () => {
 
     const allRows = overviewPageRows(overview);
     expect(allRows.waiting.map(({ entry }) => [entry.key, entry.category, entry.seen])).toEqual([
-      ["remote:blocked", "input", false],
-      ["remote:failed", "failed", false],
       ["primary:completed-unread", "review", false],
+      ["primary:completed-read", "followup", true],
+      ["remote:failed", "failed", false],
       ["primary:woke", "woke", false],
       ["remote:seen-failed", "failed", true],
-      ["primary:completed-read", "followup", true],
+      ["remote:blocked", "input", false],
     ]);
     expect(allRows.totalCount).toBe(8);
 
     const primaryOnly = overviewPageRows(overview, { environmentId: primary });
     expect(primaryOnly.waiting.map(({ entry }) => entry.key)).toEqual([
       "primary:completed-unread",
-      "primary:woke",
       "primary:completed-read",
+      "primary:woke",
     ]);
-    expect(primaryOnly.projects.map(({ entries }) => entries.map((e) => e.key))).toEqual([
-      ["primary:snoozed", "primary:idle"],
-    ]);
+    expect(primaryOnly.totalCount).toBe(5);
 
     const remoteOnly = overviewPageRows(overview, { environmentId: remote });
     expect(remoteOnly.waiting.map(({ entry }) => entry.key)).toEqual([
-      "remote:blocked",
       "remote:failed",
       "remote:seen-failed",
+      "remote:blocked",
     ]);
-    expect(remoteOnly.projects.map(({ group }) => group.displayName)).toEqual(["alpha", "beta"]);
-  });
-});
+    expect(remoteOnly.totalCount).toBe(3);
 
-describe("overviewExcerpt", () => {
-  it("reads the latest message as one plain line and caps its length", () => {
-    const thread = makeThreadFixture();
-    const withText = (text: string) => ({
-      ...thread,
-      source: {
-        ...thread.source,
-        latestVisibleMessage: {
-          id: MessageId.make("message"),
-          role: "assistant" as const,
-          text,
-          updatedAt: thread.source.updatedAt,
-        },
-      },
-    });
-
+    const input = {
+      threads: [completedRead, completedUnread, failed, seenFailed, settled, blocked],
+      delegatedUnderParent: new Set<string>(),
+      environmentId: null,
+      period: 7 as const,
+      now: Date.parse(now),
+    };
+    const weekly = overviewActivity(input);
+    expect(weekly.completed).toHaveLength(3);
+    expect(weekly.points.reduce((sum, point) => sum + point.failed, 0)).toBe(2);
+    const projects = overviewBreakdown(allRows, weekly.completed, groups, new Map(), "project");
+    expect(projects.map(({ name, waiting, completed }) => [name, waiting, completed])).toEqual([
+      ["alpha", 5, 3],
+      ["beta", 1, 0],
+    ]);
+    expect(overviewActivity({ ...input, environmentId: remote }).completed).toHaveLength(0);
     expect(
-      overviewExcerpt(
-        withText(
-          "## Done\n\n- Fixed **login** in `auth_flow.ts`\n```ts\ncode()\n```\nSee [PR](https://x)",
-        ),
-      ),
-    ).toBe("Done Fixed login in auth_flow.ts See PR");
-    expect(overviewExcerpt(withText("```\nonly code\n```"))).toBeNull();
-    expect(overviewExcerpt(withText("a".repeat(300)))).toBe(`${"a".repeat(220)}…`);
-    expect(overviewExcerpt(thread)).toBeNull();
+      overviewActivity({ ...input, now: Date.parse("2026-11-10T12:00:00Z") }).completed,
+    ).toHaveLength(0);
+    const hourly = overviewActivity({ ...input, period: 1 });
+    expect(hourly.points).toHaveLength(24);
+    expect(hourly.points.at(-1)?.completed).toBe(2);
+    expect(allRows.waiting.map(({ entry }) => overviewWaitKind(entry))).toEqual([
+      "review",
+      "review",
+      "error",
+      "review",
+      "error",
+      "reply",
+    ]);
+    expect(allRows.waiting.map(({ entry }) => overviewWaitAge(entry, input.now))).toEqual([
+      "hour",
+      "hour",
+      "day",
+      "day",
+      "day",
+      "day",
+    ]);
   });
 });

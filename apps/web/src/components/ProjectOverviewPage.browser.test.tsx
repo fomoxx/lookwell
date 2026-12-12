@@ -60,6 +60,7 @@ import { ProjectTabBar } from "./ProjectTabBar";
 import { ThreadRouteView } from "./ThreadRouteView";
 import {
   OVERVIEW_RECENT_THREADS_STORAGE_KEY,
+  toggleOverview,
   useRememberOverviewThread,
 } from "./projectOverviewNavigation";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -164,10 +165,13 @@ function overviewButton(screen: Screen, name = "Overview") {
 }
 
 function setup(projects: ReturnType<typeof project>[]) {
+  vi.mocked(useEnvironmentThread).mockReturnValue(EMPTY_ENVIRONMENT_THREAD_STATE);
   const state = useUiStateStore.getState();
-  const savedStorage = ["chat_thread_sidebar_open", OVERVIEW_RECENT_THREADS_STORAGE_KEY].map(
-    (key) => [key, localStorage.getItem(key)] as const,
-  );
+  const savedStorage = [
+    "chat_thread_sidebar_open",
+    OVERVIEW_RECENT_THREADS_STORAGE_KEY,
+    "t3code:overview:charts",
+  ].map((key) => [key, localStorage.getItem(key)] as const);
   for (const [key] of savedStorage) localStorage.removeItem(key);
   useUiStateStore.setState({
     projectOrder: [],
@@ -226,7 +230,7 @@ function setup(projects: ReturnType<typeof project>[]) {
   };
 }
 
-it("toggles Overview from the floating launcher and filters both Overview and Sidebar with project tabs", async () => {
+it("opens Overview from the floating launcher and keeps the queue across sidebar project tab changes", async () => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   const beta = project("beta", remote);
@@ -260,14 +264,14 @@ it("toggles Overview from the floating launcher and filters both Overview and Si
   const tabs = screen.getByRole("navigation", { name: "Project tabs" });
   const sidebar = screen.getByRole("navigation", { name: "Threads" });
   const overview = overviewButton(screen, "Overview, 1 waiting");
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await expect.element(overview).toBeVisible();
   const footer = screen.getByRole("contentinfo");
   await expect.element(footer).toBeVisible();
   await expect.element(footer.getByRole("button", { name: /Overview/ })).not.toBeInTheDocument();
   await expect.element(sidebar).toBeVisible();
 
   await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "true");
+  await expect.element(overview).not.toBeInTheDocument();
   expect(screen.router!.state.location.pathname).toBe("/");
   await expect.element(sidebar).toBeVisible();
   const activeWork = screen.getByRole("region", { name: "In progress" });
@@ -286,20 +290,20 @@ it("toggles Overview from the floating launcher and filters both Overview and Si
   expect(useUiStateStore.getState().sidebarProjectScopeKeys).toHaveLength(1);
   expect(screen.router!.state.location.pathname).toBe("/");
   await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect.element(screen.getByRole("heading", { name: "beta" })).toBeVisible();
+  await expect.element(tabs.getByRole("button", { name: /^beta/ })).toBeVisible();
   await expect.element(remoteWork).toBeVisible();
 
   await allTab.click();
   await expect.element(allTab).toHaveAttribute("aria-pressed", "true");
-  await expect.element(screen.getByRole("heading", { name: "beta" })).toBeVisible();
+  await expect.element(tabs.getByRole("button", { name: /^beta/ })).toBeVisible();
   await expect.element(remoteWork).toBeVisible();
 
   const sidebarToggle = screen.getByRole("button", { name: "Toggle main sidebar" });
   await sidebarToggle.click();
   await expect.element(sidebarToggle).toHaveAttribute("aria-pressed", "false");
 
-  await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await act(() => toggleOverview(screen.router!));
+  await expect.element(overview).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/older");
   await expect.element(sidebarToggle).toHaveAttribute("aria-pressed", "false");
 
@@ -330,9 +334,9 @@ it.each(["launch", "removed"])("returns from Overview with a %s session", async 
     await overview.click();
     vi.mocked(readThreadShells).mockReturnValue([{ ...older, deletedAt: createdAt }, latest]);
   }
-  await expect.element(overview).toHaveAttribute("aria-pressed", "true");
-  await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await expect.element(overview).not.toBeInTheDocument();
+  await act(() => toggleOverview(screen.router!));
+  await expect.element(overview).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/latest");
 });
 
@@ -362,8 +366,8 @@ it("returns to the previously displayed session after a reload that omits its sh
   vi.mocked(readThreadShells).mockReturnValue([loaded]);
   await using screen = await render(<AppFixture />, { router: "/" });
   const overview = overviewButton(screen);
-  await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await act(() => toggleOverview(screen.router!));
+  await expect.element(overview).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/older");
 });
 
@@ -380,7 +384,7 @@ it("returns to Birch when the tag filter hides the more recently displayed Atlas
   await act(() => screen.router!.navigate({ href: "/local/atlas" }));
   const overview = overviewButton(screen);
   await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "true");
+  await expect.element(overview).not.toBeInTheDocument();
 
   vi.mocked(readHiddenThreadKeys).mockReturnValue(
     hiddenThreadKeys([
@@ -391,8 +395,8 @@ it("returns to Birch when the tag filter hides the more recently displayed Atlas
       },
     ]),
   );
-  await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await act(() => toggleOverview(screen.router!));
+  await expect.element(overview).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/birch");
 });
 
@@ -443,8 +447,7 @@ it("forgets Atlas when its off-shell route is rejected and opens Birch on the ne
     <AppFixture chat={<ThreadFixture threads={[atlasRef, birchRef]} />} />,
     { router: "/" },
   );
-  const overview = overviewButton(screen);
-  await overview.click();
+  await act(() => toggleOverview(screen.router!));
   await vi.waitFor(() => {
     expect(screen.router!.state.location.pathname).toBe("/");
     expect(JSON.parse(localStorage.getItem(OVERVIEW_RECENT_THREADS_STORAGE_KEY)!)).toEqual([
@@ -452,7 +455,7 @@ it("forgets Atlas when its off-shell route is rejected and opens Birch on the ne
     ]);
   });
   expect(screen.router!.state.location.state.__TSR_index).toBe(1);
-  await overview.click();
+  await act(() => toggleOverview(screen.router!));
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/birch"));
 });
 
@@ -477,7 +480,7 @@ it("redirects to Overview when a filter hides a thread after a successful Overvi
   await using screen = await render(<AppFixture chat={<ThreadFixture threads={threads} />} />, {
     router: "/",
   });
-  await overviewButton(screen).click();
+  await act(() => toggleOverview(screen.router!));
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/atlas"));
 
   const hidden = hiddenThreadKeys([
@@ -496,31 +499,27 @@ it("redirects to Overview when a filter hides a thread after a successful Overvi
   ]);
 });
 
-it("collapses project rows, expands to all sessions, and restores Overview scroll after opening a thread by keyboard", async () => {
+it("omits the project table and restores the scrolling queue on keyboard return", async () => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
-  vi.mocked(useQuietThreadShells).mockReturnValue(
-    Array.from({ length: 24 }, (_, i) => thread(alpha, `idle-${i}`, `Idle thread ${i}`)),
-  );
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread(alpha, "idle", "Idle thread"),
+    ...Array.from({ length: 24 }, (_, i) => thread(alpha, `review-${i}`, `Review ${i}`, true)),
+  ]);
   await using screen = await render(<AppFixture />, { router: "/" });
-  const overview = overviewButton(screen);
-  const heading = screen.getByRole("heading", { name: "Overview" });
-  await expect.element(heading).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect.element(screen.getByText("No threads running")).toBeVisible();
-  await overview.click();
-  expect(screen.router!.state.location.pathname).toBe("/");
-
-  expect(screen.getByRole("link", { name: /Idle thread/ }).elements()).toHaveLength(0);
-  await screen.getByRole("button", { name: "View all 24 threads" }).click();
-  await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  await expect.element(screen.getByRole("button", { name: "Show fewer" })).toBeVisible();
-  const links = screen.getByRole("link", { name: /Idle thread/ });
+  await expect.element(screen.getByRole("region", { name: "Projects" })).not.toBeInTheDocument();
+  await expect.element(screen.getByRole("link", { name: /Idle thread/ })).not.toBeInTheDocument();
+  const links = screen.getByRole("region", { name: "Waiting for you" }).getByRole("link");
   expect(links.elements()).toHaveLength(24);
-  const idle = links.nth(11);
-  const link = idle.element();
+  const target = links.nth(3);
+  const link = target.element();
   const pathname = link.getAttribute("href");
   const scroller = link.closest<HTMLElement>("main > div")!;
+  expect(getComputedStyle(scroller).scrollbarWidth).toBe("none");
+  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
   await act(() => {
     scroller.scrollTop = 200;
     scroller.dispatchEvent(new Event("scroll"));
@@ -531,8 +530,8 @@ it("collapses project rows, expands to all sessions, and restores Overview scrol
 
   await act(() => screen.router!.history.back());
   await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  expect(screen.getByRole("link", { name: /Idle thread/ }).elements()).toHaveLength(24);
-  expect(idle.element().closest<HTMLElement>("main > div")!.scrollTop).toBe(200);
+  expect(links.elements()).toHaveLength(24);
+  expect(target.element().closest<HTMLElement>("main > div")!.scrollTop).toBe(200);
 });
 
 it("drags the Overview launcher without toggling and remembers where it was dropped", async () => {
@@ -559,7 +558,12 @@ it("drags the Overview launcher without toggling and remembers where it was drop
 
   await launcher.click();
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/"));
-  await expect.element(launcher).toHaveAttribute("aria-pressed", "true");
+  await expect.element(launcher).not.toBeInTheDocument();
+  await act(() => screen.router!.history.back());
+  await expect.element(launcher).toBeVisible();
+  const restored = launcher.element().getBoundingClientRect();
+  expect(restored.left + restored.width / 2).toBeCloseTo(stored.x * innerWidth);
+  expect(restored.top + restored.height / 2).toBeCloseTo(stored.y * innerHeight);
 });
 
 it.each(["/local/active", "/issues"])("opens Overview from %s on narrow screens", async (path) => {
@@ -571,7 +575,7 @@ it.each(["/local/active", "/issues"])("opens Overview from %s on narrow screens"
   vi.mocked(useHandleNewThread).mockReturnValue({
     activeDraftThread: null,
     activeThread: null,
-    defaultProjectRef: null,
+    defaultProjectRef: { environmentId: local, projectId: alpha.id },
     defaultProjectFallbackReady: true,
     handleNewThread,
     routeDraftId: null,
@@ -590,11 +594,47 @@ it.each(["/local/active", "/issues"])("opens Overview from %s on narrow screens"
   await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
   await expect.element(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
   await expect.element(overviewButton(screen)).not.toBeInTheDocument();
-  await screen.getByRole("button", { name: "New thread in alpha" }).click();
+  await screen.getByRole("button", { name: "New thread", exact: true }).click();
   expect(handleNewThread).toHaveBeenCalledWith({ environmentId: local, projectId: alpha.id });
   expect(screen.router!.state.location.pathname).toBe("/");
   await toggle.click();
   await expect.element(sidebar.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+});
+
+it("opens numbered waiting rows with charts shown or hidden, preserving the chart preference on return", async () => {
+  await page.viewport(1280, 800);
+  const alpha = project("alpha");
+  using _fixture = setup([alpha]);
+  vi.mocked(useQuietThreadShells).mockReturnValue([thread(alpha, "done", "Finished task", true)]);
+  await using screen = await render(<AppFixture />);
+  const charts = screen.getByRole("button", { name: "Charts" });
+  const status = screen.getByRole("heading", { name: "Thread status" });
+  const activity = screen.getByRole("heading", { name: /Thread activity/ });
+  const usage = screen.getByRole("link", { name: "Usage breakdown" });
+  await expect.element(status).toBeVisible();
+  await expect.element(activity).toBeVisible();
+  await expect.element(usage).toBeVisible();
+  const machines = screen.getByRole("region", { name: "Machines" });
+  expect(machines.element().closest("[data-overview-charts]")).not.toBeNull();
+  await expect
+    .element(
+      machines.getByRole("button", { name: /^Remote/ }).getByText("Offline", { exact: true }),
+    )
+    .toBeVisible();
+  await charts.click();
+  await expect.element(machines).not.toBeInTheDocument();
+  await expect.element(status).not.toBeInTheDocument();
+  await expect.element(usage).not.toBeInTheDocument();
+  await userEvent.keyboard("1");
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/done"));
+  await act(() => screen.router!.navigate({ href: "/" }));
+  await expect.element(charts).toHaveAttribute("aria-pressed", "false");
+  await charts.click();
+  await expect.element(status).toBeVisible();
+  await expect.element(activity).toBeVisible();
+  await expect.element(usage).toBeVisible();
+  await userEvent.keyboard("1");
+  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/done"));
 });
 
 it("keeps opened completions in Waiting for you until settled and filters Overview by machine across projects", async () => {
@@ -605,7 +645,7 @@ it("keeps opened completions in Waiting for you until settled and filters Overvi
   vi.mocked(useConnectedEnvironmentIds).mockReturnValue([local, remote]);
   vi.mocked(useServerConfigs).mockReturnValue(new Map([[local, {} as never]]));
   const completedUnread = thread(alpha, "done", "Finished task", true);
-  const alphaBacklog = thread(alpha, "backlog", "Alpha backlog");
+  const alphaBacklog = asLaunchingThread(thread(alpha, "backlog", "Alpha running"));
   const remoteWaiting = {
     ...thread(beta, "remote-wait", "Remote reply"),
     hasPendingUserInput: true,
@@ -629,7 +669,7 @@ it("keeps opened completions in Waiting for you until settled and filters Overvi
 
   await using screen = await render(<AppFixture />);
   const waiting = screen.getByRole("region", { name: "Waiting for you" });
-  await expect.element(overviewButton(screen, "Overview, 2 waiting")).toBeVisible();
+  expect(waiting.getByRole("link").elements()).toHaveLength(2);
   await expect
     .element(waiting.getByRole("link", { name: /Finished task.*Completed/ }))
     .toBeVisible();
@@ -645,30 +685,34 @@ it("keeps opened completions in Waiting for you until settled and filters Overvi
       ],
     }),
   );
-  await expect.element(overviewButton(screen, "Overview, 2 waiting")).toBeVisible();
+  expect(waiting.getByRole("link").elements()).toHaveLength(2);
   await expect
     .element(waiting.getByRole("link", { name: /Finished task.*Follow up/ }))
     .toBeVisible();
 
   await waiting.getByRole("button", { name: "Settle Finished task", exact: true }).click();
   expect(settleThread).toHaveBeenCalledWith({ environmentId: local, threadId: completedUnread.id });
-  await expect.element(overviewButton(screen, "Overview, 1 waiting")).toBeVisible();
+  expect(waiting.getByRole("link").elements()).toHaveLength(1);
   await expect
     .element(waiting.getByRole("link", { name: /Finished task/ }))
     .not.toBeInTheDocument();
 
   const machinesRegion = screen.getByRole("region", { name: "Machines" });
   const remoteCard = machinesRegion.getByRole("button", { name: /^Remote/ });
+  const running = screen.getByRole("region", { name: "In progress" });
+  const localRun = running.getByRole("link", { name: /Alpha running/ });
+  const remoteRun = running.getByRole("link", { name: /Remote active/ });
+  await expect.element(localRun).toBeVisible();
   await remoteCard.click();
   await expect.element(remoteCard).toHaveAttribute("aria-pressed", "true");
-  await expect
-    .element(screen.getByRole("region", { name: "alpha", exact: true }))
-    .not.toBeInTheDocument();
-  await expect.element(screen.getByRole("region", { name: "beta", exact: true })).toBeVisible();
-
+  await expect.element(localRun).not.toBeInTheDocument();
+  await expect.element(remoteRun).toBeVisible();
   await screen.getByRole("button", { name: "Clear machine filter: Remote" }).click();
   await expect.element(remoteCard).toHaveAttribute("aria-pressed", "false");
-  await expect.element(screen.getByRole("region", { name: "alpha", exact: true })).toBeVisible();
+  await expect.element(localRun).toBeVisible();
+  await remoteCard.click();
+  await remoteCard.click();
+  await expect.element(localRun).toBeVisible();
 });
 
 it("reserves space for the machine bar across overview and chat and opens the dashboard by pointer or keyboard", async () => {
@@ -685,7 +729,7 @@ it("reserves space for the machine bar across overview and chat and opens the da
   const overview = overviewButton(screen, "Overview, 1 waiting");
   const dashboard = page.getByRole("dialog", { name: "Machines" });
 
-  await expect.element(overview).toHaveAttribute("aria-pressed", "true");
+  await expect.element(overview).not.toBeInTheDocument();
   await expect.element(studioStatus).toBeVisible();
   await expect.element(remoteStatus).toBeVisible();
   expect(studioStatus.element().closest("footer")).toBe(remoteStatus.element().closest("footer"));
@@ -716,7 +760,7 @@ it("reserves space for the machine bar across overview and chat and opens the da
 
   await screen.getByRole("link", { name: /Review plan/ }).click();
   await expect.element(studioStatus).toBeVisible();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "false");
+  await expect.element(overview).toBeVisible();
   const alphaTab = tabs.getByRole("button", { name: "alpha, 1 waiting" });
   await expect.element(alphaTab).toHaveAttribute("aria-pressed", "false");
   await alphaTab.click();
@@ -735,7 +779,7 @@ it("reserves space for the machine bar across overview and chat and opens the da
   const statusTop = studioStatus.element().getBoundingClientRect().top;
   expect(sidebar.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(statusTop);
   await overview.click();
-  await expect.element(overview).toHaveAttribute("aria-pressed", "true");
+  await expect.element(overview).not.toBeInTheDocument();
   expect(
     screen.getByRole("region", { name: "Overview" }).element().getBoundingClientRect().bottom,
   ).toBeLessThanOrEqual(statusTop);
@@ -914,6 +958,11 @@ it("shows the same online readings in both views after a host resource read fail
 
   await using screen = await render(<AppFixture />);
   const status = screen.getByRole("button", { name: "Machine status: Studio" });
+  const chartMachine = screen
+    .getByRole("region", { name: "Machines" })
+    .getByRole("button", { name: /^Studio/ });
+  await expect.element(chartMachine.getByText("27%", { exact: true })).toBeVisible();
+  await expect.element(chartMachine.getByText("90%", { exact: true })).toBeVisible();
   await status.click();
   const studio = page
     .getByRole("dialog", { name: "Machines" })
@@ -929,6 +978,7 @@ it("shows the same online readings in both views after a host resource read fail
   await vi.waitFor(() => {
     expect(status.getByRole("img", { name: "Unavailable" }).elements()).toHaveLength(2);
     expect(studio.getByRole("img", { name: "Unavailable" }).elements()).toHaveLength(2);
+    expect(chartMachine.getByRole("img", { name: "Unavailable" }).elements()).toHaveLength(2);
   });
 });
 

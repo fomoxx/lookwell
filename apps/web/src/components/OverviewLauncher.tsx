@@ -10,12 +10,11 @@ import { useViewportSize } from "../hooks/useViewportSize";
 import { cn } from "../lib/utils";
 import { overviewShortcutLabelAtom } from "../state/overviewKeybindings";
 import { registerOverviewLauncher, toggleOverview } from "./projectOverviewNavigation";
-import { LOOKWELL_CAT_PATH } from "./T3Wordmark";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSidebar } from "./ui/sidebar";
 
 export const OVERVIEW_LAUNCHER_POSITION_STORAGE_KEY = "t3code:overview-launcher-position:v1";
-const LAUNCHER_SIZE = 44;
+const LAUNCHER_SIZE = 60;
 const EDGE_MARGIN = 12;
 const DRAG_THRESHOLD = 4;
 // Bottom-right, clear of the 24px machine status bar.
@@ -112,13 +111,14 @@ function OverviewLauncherButton() {
   const label = waiting > 0 ? gt`Overview, ${{ count: waiting }} waiting` : gt`Overview`;
   return (
     <SharedTooltipTrigger
+      disabled={onOverview}
       label={shortcut ? gt`Toggle Overview (${{ shortcut }})` : gt`Toggle Overview`}
       render={
         <button
           ref={registerOverviewLauncher}
           type="button"
           aria-label={label}
-          aria-pressed={onOverview}
+          inert={onOverview}
           data-overview-launcher=""
           onPointerDown={onPointerDown}
           onPointerMove={onPointerMove}
@@ -139,21 +139,20 @@ function OverviewLauncherButton() {
             height: LAUNCHER_SIZE,
           }}
           className={cn(
-            "group/launcher fixed z-40 flex touch-none cursor-pointer select-none items-center justify-center rounded-2xl outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            "shadow-xl/25 ring-1 ring-border/80",
-            onOverview
-              ? "bg-primary text-primary-foreground"
-              : "bg-popover text-foreground hover:bg-accent",
+            "group/launcher fixed z-40 flex touch-none cursor-pointer select-none items-center justify-center rounded-full outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+            "bg-transparent hover:scale-105",
+            // Keep the launcher's bounds for the Overview transition in both directions.
+            onOverview && "invisible",
             drag
               ? "cursor-grabbing scale-105"
-              : "transition-[background-color,scale] duration-200 active:scale-95",
+              : "transition-transform duration-200 active:scale-95",
           )}
         >
-          <OverviewGlyph open={onOverview} />
+          <OverviewGlyph />
           {waiting > 0 ? (
             <span
               aria-hidden
-              className="absolute -end-1.5 -top-1.5 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-warning px-1 text-2xs font-semibold text-warning-foreground tabular-nums shadow-sm ring-2 ring-background"
+              className="absolute end-0 bottom-0 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-2xs font-semibold text-primary-foreground tabular-nums"
             >
               {waiting > 99 ? "99+" : waiting}
             </span>
@@ -164,34 +163,26 @@ function OverviewLauncherButton() {
   );
 }
 
-const EASE_OUT = "cubic-bezier(0.32, 0.72, 0, 1)";
-
-/** The Lookwell cat; while Overview is open its pupils glance the other way. */
-/** The Lookwell cat peeking in from the left edge, as on the app icon; open Overview turns its pupils. */
-function OverviewGlyph({ open }: { open: boolean }) {
-  const pupil = {
-    transitionTimingFunction: EASE_OUT,
-    ...(open ? { transform: "translateX(-2.3px)" } : {}),
-  };
+function OverviewGlyph() {
   return (
-    <span aria-hidden className="absolute inset-0 overflow-hidden rounded-2xl">
-      <svg viewBox="0 0 24 24" className="size-full">
-        <g transform="translate(-4.2 1.1) scale(1.12)">
-          <path fill="currentColor" fillRule="evenodd" d={LOOKWELL_CAT_PATH} />
-          {[9.09, 15.74].map((cx) => (
-            <ellipse
-              key={cx}
-              fill="currentColor"
-              cx={cx}
-              cy="13.17"
-              rx=".92"
-              ry="1.13"
-              className="transition-transform duration-300"
-              style={pupil}
-            />
-          ))}
-        </g>
-      </svg>
-    </span>
+    <svg
+      className="pointer-events-none size-full"
+      viewBox="2 -3 64 55"
+      aria-hidden="true"
+      fill="var(--lookwell-face, currentColor)"
+    >
+      <path d="M3 32 4 7q.2-3.9 3.3-1.5L17 14q10-2 20 0l9-9q2.8-2.5 3.6 1.3L53 22q4 5 4 11c0 12-10 18-26 18h-5C11 51 3 45 3 32Z" />
+      <g fill="var(--lookwell-eyes, var(--background))">
+        <ellipse cx="21" cy="30" rx="6.7" ry="7.2" />
+        <ellipse cx="41" cy="30" rx="6.7" ry="7.2" />
+        <path d="M29 38.5h4q1.5 0 .6 1.2l-2 2.5q-.6.8-1.2 0l-2-2.5q-.9-1.2.6-1.2Z" />
+      </g>
+      <ellipse cx="24" cy="29.5" rx="2.8" ry="3.5" />
+      <ellipse cx="44" cy="29.5" rx="2.8" ry="3.5" />
+      <path
+        fill="var(--lookwell-spark, var(--success))"
+        d="M59 -2Q60 4 65 5Q60 6 59 12Q58 6 53 5Q58 4 59 -2Z"
+      />
+    </svg>
   );
 }

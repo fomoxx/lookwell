@@ -126,10 +126,12 @@ function overviewThreadActivity(
     !snoozed && isSidebarWaiting(status, !running && (woke || hasCompletedRun || seenFailed));
   return {
     waiting,
+    snoozedUntil: snoozed ? thread.snoozedUntil : null,
+    wokeAt: woke ? wokeAt : null,
     ...overviewCategory({
       status,
       waiting,
-      running,
+      running: running && !snoozed,
       woke,
       unreadCompletion,
       hasCompletedRun,
@@ -204,11 +206,14 @@ export function overviewPageRows(overview: ProjectOverviewData, filter: Overview
   }
   const waiting: Array<{ entry: OverviewEntry; project: string | undefined }> = [];
   const running: typeof waiting = [];
+  const later: Array<(typeof waiting)[number] & { until: string }> = [];
   let totalCount = 0;
   for (const entry of overview.threads) {
     if (machineId !== null && entry.environmentId !== machineId) continue;
     totalCount++;
-    if (entry.waiting) waiting.push({ entry, project: projects.get(entry) });
+    if (entry.snoozedUntil)
+      later.push({ entry, project: projects.get(entry), until: entry.snoozedUntil });
+    else if (entry.waiting) waiting.push({ entry, project: projects.get(entry) });
     else if (entry.category === "running") running.push({ entry, project: projects.get(entry) });
   }
 
@@ -222,7 +227,8 @@ export function overviewPageRows(overview: ProjectOverviewData, filter: Overview
       Date.parse(overviewLastSignal(left.entry.thread)),
   );
 
-  return { waiting, running, totalCount };
+  later.sort((left, right) => Date.parse(left.until) - Date.parse(right.until));
+  return { waiting, running, later, totalCount };
 }
 
 export function rememberOverviewProjectOrder(
@@ -345,7 +351,8 @@ export function buildProjectOverview(
 
 export const OVERVIEW_QUIET_AFTER_MS = 15 * 60_000;
 
-export function overviewWaitingSince(entry: Pick<OverviewEntry, "category" | "thread">): string {
+export function overviewWaitingSince(entry: OverviewEntry): string {
+  if (entry.wokeAt) return entry.wokeAt;
   const { thread } = entry;
   const request = thread.source.pendingRuntimeRequest;
   switch (entry.category) {

@@ -432,7 +432,7 @@ describe("overviewPageRows filtering and unread completion", () => {
       snoozedAt: "2026-11-02T09:00:00.000Z",
       snoozedUntil: "2026-11-02T11:00:00.000Z",
       lastVisitedAt: "2026-11-02T10:00:00.000Z",
-      updatedAt: "2026-11-02T11:00:00.000Z",
+      updatedAt: "2026-11-02T09:00:00.000Z",
     });
     const snoozed = makeThreadFixture({
       environmentId: primary,
@@ -490,6 +490,12 @@ describe("overviewPageRows filtering and unread completion", () => {
         failed,
         seenFailed,
         woke,
+        {
+          ...snoozed,
+          id: ThreadId.make("manual"),
+          snoozedUntil: "9999-12-31T23:59:59.000Z",
+          remoteWorking: true,
+        },
         snoozed,
         idleThread,
         settled,
@@ -510,7 +516,12 @@ describe("overviewPageRows filtering and unread completion", () => {
       ["remote:seen-failed", "failed", true],
       ["remote:blocked", "input", false],
     ]);
-    expect(allRows.totalCount).toBe(8);
+    expect(allRows.later.map(({ entry }) => entry.key)).toEqual([
+      "primary:snoozed",
+      "primary:manual",
+    ]);
+    expect(allRows.running).toHaveLength(0);
+    expect(allRows.totalCount).toBe(9);
 
     const primaryOnly = overviewPageRows(overview, { environmentId: primary });
     expect(primaryOnly.waiting.map(({ entry }) => entry.key)).toEqual([
@@ -518,7 +529,7 @@ describe("overviewPageRows filtering and unread completion", () => {
       "primary:completed-read",
       "primary:woke",
     ]);
-    expect(primaryOnly.totalCount).toBe(5);
+    expect(primaryOnly.totalCount).toBe(6);
 
     const remoteOnly = overviewPageRows(overview, { environmentId: remote });
     expect(remoteOnly.waiting.map(({ entry }) => entry.key)).toEqual([
@@ -527,6 +538,7 @@ describe("overviewPageRows filtering and unread completion", () => {
       "remote:blocked",
     ]);
     expect(remoteOnly.totalCount).toBe(3);
+    expect(remoteOnly.later).toHaveLength(0);
 
     const input = {
       threads: [completedRead, completedUnread, failed, seenFailed, settled, blocked],

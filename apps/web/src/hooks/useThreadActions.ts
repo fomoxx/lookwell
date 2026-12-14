@@ -6,7 +6,11 @@ import {
   scopedThreadKey,
 } from "@t3tools/client-runtime/environment";
 import { settlePromise, squashAtomCommandFailure } from "@t3tools/client-runtime/state/runtime";
-import { canSnooze, threadWokeAt } from "@t3tools/client-runtime/state/thread-settled";
+import {
+  canSnooze,
+  effectiveSnoozed,
+  threadWokeAt,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { threadRuntimeCanArchive } from "@t3tools/client-runtime/state/models";
 import {
   AuthOrchestrationOperateScope,
@@ -978,7 +982,8 @@ export function useThreadActions() {
       );
     }
     const resolved = resolveThreadTarget(target);
-    if (resolved && !canSnooze(resolved.thread, { now: new Date().toISOString() })) {
+    const now = new Date().toISOString();
+    if (resolved && !canSnooze(resolved.thread, { now })) {
       return AsyncResult.failure(
         Cause.fail(
           new ThreadSnoozeBlockedError({
@@ -988,6 +993,8 @@ export function useThreadActions() {
         ),
       );
     }
+    const previous =
+      resolved && effectiveSnoozed(resolved.thread, { now }) ? resolved.thread.snoozedUntil : null;
     const action = ThreadUndo.begin("snooze", scopedThreadKey(target));
     const result = await snoozeThreadMutation({
       environmentId: target.environmentId,
@@ -1000,7 +1007,13 @@ export function useThreadActions() {
     showThreadUndoNotice({
       action: "Snoozed",
       claim: action,
-      undo: () => runUndoPlan(target, ThreadUndo.planThreadUndo("snooze")),
+      undo: () =>
+        runUndoPlan(
+          target,
+          previous && Date.parse(previous) > Date.now()
+            ? [{ action: "snooze", snoozedUntil: previous }]
+            : ThreadUndo.planThreadUndo("snooze"),
+        ),
       failureTitle: m(msg("Failed to wake thread")),
     });
     return result;

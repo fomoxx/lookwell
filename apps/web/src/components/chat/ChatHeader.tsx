@@ -19,7 +19,7 @@ import {
   isAtomCommandInterrupted,
   squashAtomCommandFailure,
 } from "@t3tools/client-runtime/state/runtime";
-import { T, useGT, useMessages, Var } from "gt-react";
+import { T, useGT, Var } from "gt-react";
 import { AlarmClockOffIcon, CheckIcon, ChevronDownIcon, ClockIcon, Undo2Icon } from "lucide-react";
 import {
   memo,
@@ -31,11 +31,9 @@ import {
 } from "react";
 import { flushSync } from "react-dom";
 import { isTrailingDoubleClick, useSnoozeWakeClock } from "../Sidebar.logic";
-import { pickSnoozePreset, resolveSnoozePresets } from "../Sidebar.snooze";
-import { requestCustomSnooze } from "../CustomSnoozeDialog";
+import { ThreadSnoozeMenu } from "../ThreadSnoozeMenu";
 import { Badge } from "../ui/badge";
 import { Button } from "../ui/button";
-import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "../ui/menu";
 import { MiddleTruncate } from "../ui/middle-truncate";
 import { toastManager } from "../ui/toast";
 import { useThreadActionMenu } from "~/hooks/useThreadActionMenu";
@@ -101,25 +99,17 @@ function ChatHeaderTriageControls({
   shell: EnvironmentThreadShell;
 }) {
   const gt = useGT();
-  const messages = useMessages();
-  const timestampFormat = useClientSettings((settings) => settings.timestampFormat);
   const settleShortcut = shortcutLabelForCommand(
     useAtomValue(primaryServerKeybindingsAtom),
     "thread.settle",
   );
   const { settleThread, unsettleThread, snoozeThread, unsnoozeThread } = useThreadActions();
   const [busy, setBusy] = useState(false);
-  const [snoozeMenuOpen, setSnoozeMenuOpen] = useState(false);
   const wakeClock = useSnoozeWakeClock([shell]);
   const nowIso = new Date(wakeClock).toISOString();
   const isSettled = shell.settledOverride === "settled";
   const isSnoozed = !isSettled && effectiveSnoozed(shell, { now: nowIso });
   const canSnoozeNow = !isSettled && !isSnoozed && canSnooze(shell, { now: nowIso });
-  const presets = snoozeMenuOpen
-    ? // oxlint-disable-next-line react/purity -- Presets are resolved only while the menu is open, so each opening reads a fresh time.
-      resolveSnoozePresets(new Date(), timestampFormat, threadRef.environmentId, messages)
-    : [];
-
   const runAction = (fn: () => Promise<unknown>) => {
     if (busy) return;
     setBusy(true);
@@ -174,54 +164,14 @@ function ChatHeaderTriageControls({
               <T>Unsnooze</T>
             </SharedTooltipTrigger>
           ) : canSnoozeNow ? (
-            <Menu open={snoozeMenuOpen} onOpenChange={setSnoozeMenuOpen}>
-              <SharedTooltipTrigger
-                render={
-                  <MenuTrigger
-                    render={
-                      <Button
-                        variant="ghost-muted"
-                        size="icon-xs"
-                        disabled={busy}
-                        aria-label={gt`Snooze thread`}
-                      />
-                    }
-                  />
-                }
-                label={<T>Snooze thread</T>}
-              >
-                <ClockIcon aria-hidden />
-              </SharedTooltipTrigger>
-              <MenuPopup side="bottom" align="end">
-                {presets.map((preset) => (
-                  <MenuItem
-                    key={preset.id}
-                    onClick={() => {
-                      const picked = pickSnoozePreset(
-                        presets,
-                        preset.id,
-                        timestampFormat,
-                        threadRef.environmentId,
-                      );
-                      if (picked)
-                        void runAction(() => snoozeThread(threadRef, picked.snoozedUntil));
-                    }}
-                  >
-                    {preset.label}
-                    <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
-                  </MenuItem>
-                ))}
-                {presets.length > 0 ? <MenuSeparator /> : null}
-                <MenuItem
-                  onClick={async () => {
-                    const choice = await requestCustomSnooze();
-                    if (choice) void runAction(() => snoozeThread(threadRef, choice.snoozedUntil));
-                  }}
-                >
-                  <T>Custom…</T>
-                </MenuItem>
-              </MenuPopup>
-            </Menu>
+            <ThreadSnoozeMenu
+              environmentId={threadRef.environmentId}
+              label={gt`Snooze thread`}
+              disabled={busy}
+              onSnooze={(until) => runAction(() => snoozeThread(threadRef, until))}
+            >
+              <ClockIcon aria-hidden />
+            </ThreadSnoozeMenu>
           ) : null}
           <SharedTooltipTrigger
             label={

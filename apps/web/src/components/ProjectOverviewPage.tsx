@@ -1,10 +1,27 @@
 import { useAtomValue } from "@effect/atom-react";
 import { Link, useRouter } from "@tanstack/react-router";
+import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
+import {
+  type AtomCommandResult,
+  isAtomCommandInterrupted,
+  squashAtomCommandFailure,
+} from "@t3tools/client-runtime/state/runtime";
+import {
+  canSnooze,
+  isIndefiniteSnooze,
+  snoozeWakeLabel,
+} from "@t3tools/client-runtime/state/thread-settled";
 import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models";
 import { AuthOrchestrationOperateScope, type EnvironmentId } from "@t3tools/contracts";
 import * as Schema from "effect/Schema";
 import { msg, useGT, useMessages, plural, part, type Msg } from "gt-react";
 import {
+  AlarmClockIcon,
+  ClockIcon,
+  ChevronDownIcon,
+  LockKeyholeIcon,
+  PencilIcon,
+  Undo2Icon,
   ChartSplineIcon,
   MessageCircleQuestionIcon,
   ShieldCheckIcon,
@@ -24,6 +41,10 @@ import {
 } from "lucide-react";
 import { useEffect, useId, useRef, useState, type ReactNode } from "react";
 
+import { useFormattingLocale } from "../i18n/I18nProvider";
+import { useClientSettings } from "../hooks/useSettings";
+import { ThreadSnoozeMenu } from "./ThreadSnoozeMenu";
+import { stackedThreadToast, toastManager } from "./ui/toast";
 import { useLocalStorage } from "../hooks/useLocalStorage";
 import { useNowMinute } from "../hooks/useNowMinute";
 import { useSidebarOverview } from "../hooks/useSidebarOverview";
@@ -42,8 +63,9 @@ import { machineResourceReadingsAtom } from "../state/machineStatus";
 import { displayedMachineSample } from "../state/machineStatus.logic";
 import { useEnvironmentScopeDenied } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
-import { formatRelativeElapsed } from "../timestampFormat";
+import { formatRelativeElapsed, formatShortTimestamp } from "../timestampFormat";
 import { MachineDot, MachinePercentage, OfflineMachineLabel } from "./MachineStatusMetrics";
+import { LauncherMotionToggle } from "./OverviewLauncher";
 import { ChartControls, OverviewCharts, WAIT_LABELS } from "./OverviewCharts";
 import { NoProjectsPrompt } from "./NoProjectsHero";
 import { PullRequestGlyph } from "./pullRequest/pullRequestIcons";
@@ -163,11 +185,12 @@ function DeckSection({
   headingId: string;
   title: string;
   count: number;
-  tone: "warning" | "success";
+  tone: "waiting" | "running" | "later";
   footer?: ReactNode;
   children: ReactNode;
   className?: string;
 }) {
+  const [collapsed, setCollapsed] = useState(false);
   return (
     <section
       aria-labelledby={headingId}
@@ -176,24 +199,45 @@ function DeckSection({
         className,
       )}
     >
-      <div className="flex min-h-9 shrink-0 items-center gap-2 border-b border-border bg-muted/40 px-3">
-        <h2 id={headingId} className="shrink-0 text-sm font-semibold">
-          {title}
-        </h2>
-        {count > 0 ? (
-          <span
-            className={cn(
-              "text-xs font-medium tabular-nums",
-              tone === "warning" && "text-warning-foreground",
-              tone === "success" && "text-success-foreground",
-            )}
+      <div
+        className={cn(
+          "flex min-h-9 shrink-0 items-center gap-2 px-3",
+          tone === "later" ? "bg-info/5" : "bg-muted/30",
+          !collapsed && "border-b border-border",
+        )}
+      >
+        <h2 className="min-w-0 shrink-0">
+          <button
+            type="button"
+            aria-expanded={!collapsed}
+            onClick={() => setCollapsed(!collapsed)}
+            className="flex cursor-pointer items-center gap-1.5 rounded-sm py-1 text-sm font-semibold outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
           >
-            {count}
-          </span>
-        ) : null}
+            {tone === "later" ? (
+              <AlarmClockIcon aria-hidden className="size-3.5 text-(--overview-ink)" />
+            ) : null}
+            <span id={headingId}>{title}</span>
+            <span
+              aria-hidden
+              className={cn(
+                "rounded-md px-1.5 text-2xs font-medium tabular-nums",
+                count ? "bg-info/10 text-(--overview-ink)" : "text-muted-foreground",
+              )}
+            >
+              {count}
+            </span>
+            <ChevronDownIcon
+              aria-hidden
+              className={cn(
+                "size-3 text-muted-foreground",
+                collapsed && "-rotate-90 rtl:rotate-90",
+              )}
+            />
+          </button>
+        </h2>
         {footer ? <div className="ms-auto min-w-0">{footer}</div> : null}
       </div>
-      {children}
+      {collapsed ? null : children}
     </section>
   );
 }
@@ -247,44 +291,202 @@ function OverviewThreadContext({
   );
 }
 
+type OverviewActions = Pick<
+  ReturnType<typeof useThreadActions>,
+  "settleThread" | "snoozeThread" | "unsnoozeThread"
+>;
+
+function useOverviewTriage(entry: OverviewEntry, supported: boolean, actions: OverviewActions) {
+  const gt = useGT();
+  const m = useMessages();
+  const [busy, setBusy] = useState(false);
+  const denied = useEnvironmentScopeDenied(entry.environmentId, AuthOrchestrationOperateScope);
+  const enabled = supported && !denied;
+  const now = useOverviewNow();
+  const allowSnooze = enabled && canSnooze(entry.thread, { now: new Date(now).toISOString() });
+  const run = async (title: string, action: () => Promise<AtomCommandResult<unknown, unknown>>) => {
+    if (!enabled || busy) return;
+    setBusy(true);
+    const result = await action();
+    setBusy(false);
+    if (result._tag === "Failure" && !isAtomCommandInterrupted(result)) {
+      toastManager.add(
+        stackedThreadToast({
+          type: "error",
+          title,
+          description:
+            thrownErrorMessage(squashAtomCommandFailure(result), m) ?? gt`An error occurred.`,
+        }),
+      );
+    }
+  };
+  return {
+    enabled,
+    allowSnooze,
+    busy,
+    settle: () => void run(gt`Failed to settle thread`, () => actions.settleThread(entry.ref)),
+    snooze: (until: string) =>
+      void run(gt`Failed to snooze thread`, () => actions.snoozeThread(entry.ref, until)),
+    wake: () => void run(gt`Failed to wake thread`, () => actions.unsnoozeThread(entry.ref)),
+  };
+}
+
+function OverviewLaterRow({
+  entry,
+  until,
+  project,
+  machine,
+  showMachine,
+  supported,
+  actions,
+}: {
+  entry: OverviewEntry;
+  until: string;
+  project: string | undefined;
+  machine: string;
+  showMachine: boolean;
+  supported: boolean;
+  actions: OverviewActions;
+}) {
+  const gt = useGT();
+  const m = useMessages();
+  const now = useOverviewNow();
+  const locale = useFormattingLocale();
+  const format = useClientSettings((settings) => settings.timestampFormat);
+  const { enabled, allowSnooze, busy, snooze, wake } = useOverviewTriage(entry, supported, actions);
+  const manual = isIndefiniteSnooze(until);
+  const date = new Date(until);
+  const today = new Date(now);
+  const tomorrow = new Date(now);
+  tomorrow.setDate(today.getDate() + 1);
+  const day =
+    date.toDateString() === today.toDateString()
+      ? m(msg("Today"))
+      : date.toDateString() === tomorrow.toDateString()
+        ? m(msg("Tomorrow"))
+        : date.toLocaleDateString(locale, {
+            month: "short",
+            day: "numeric",
+            ...(date.getFullYear() !== today.getFullYear() ? { year: "numeric" } : {}),
+          });
+  const title = entry.thread.title;
+  return (
+    <li
+      data-overview-later-row=""
+      className="group/later flex min-w-0 items-center gap-1 pe-2 hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover"
+    >
+      <Link
+        to="/$environmentId/$threadId"
+        params={buildThreadRouteParams(entry.ref)}
+        preload={false}
+        className="relative flex min-w-0 flex-1 items-center gap-2.5 px-3 py-2 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+      >
+        <span
+          aria-hidden
+          className="absolute inset-y-0 start-[15px] w-px bg-border group-first/later:top-1/2 group-last/later:bottom-1/2"
+        />
+        <span
+          aria-hidden
+          className={cn(
+            "relative size-[7px] shrink-0 rounded-full border border-muted-foreground/60 bg-background ring-2 ring-background",
+            !manual && "border-(--overview-ink) bg-(--overview-ink)/75",
+          )}
+        />
+        <span className="flex min-w-0 flex-1 flex-col gap-0.5">
+          <span className="flex min-w-0 items-center gap-2">
+            <SharedTooltipTrigger
+              label={title}
+              render={
+                <span dir="auto" className="min-w-0 flex-1 truncate text-xs font-medium">
+                  {title}
+                </span>
+              }
+            />
+            {manual ? (
+              <span className="shrink-0 text-2xs text-muted-foreground">{gt`Manual wake`}</span>
+            ) : (
+              <time
+                dateTime={until}
+                className="shrink-0 text-2xs tabular-nums text-(--overview-ink)"
+              >
+                {day} {formatShortTimestamp(until, format, locale)}
+              </time>
+            )}
+          </span>
+          <span className="flex min-w-0 items-center gap-2 text-2xs text-muted-foreground">
+            <OverviewThreadContext
+              entry={entry}
+              project={project}
+              machine={machine}
+              showMachine={showMachine}
+            />
+          </span>
+        </span>
+      </Link>
+      {enabled ? (
+        <div className="flex items-center gap-0.5 pointer-coarse:gap-4">
+          {allowSnooze ? (
+            <ThreadSnoozeMenu
+              environmentId={entry.environmentId}
+              label={gt`Reschedule wake`}
+              disabled={busy}
+              onSnooze={snooze}
+            >
+              <PencilIcon aria-hidden />
+            </ThreadSnoozeMenu>
+          ) : null}
+          <SharedTooltipTrigger
+            label={gt`Wake now`}
+            render={
+              <Button
+                variant="ghost-muted"
+                size="icon-xs"
+                disabled={busy}
+                aria-label={gt`Wake now`}
+                onClick={wake}
+              />
+            }
+          >
+            <Undo2Icon aria-hidden />
+          </SharedTooltipTrigger>
+        </div>
+      ) : null}
+    </li>
+  );
+}
+
 function OverviewWaitingRow({
   entry,
   project,
   machine,
   showMachine,
   shortcut,
-  supportsSettlement,
-  onSettle,
+  supported,
+  actions,
 }: {
   entry: OverviewEntry;
   project: string | undefined;
   machine: string;
   showMachine: boolean;
   shortcut: number | undefined;
-  supportsSettlement: boolean;
-  onSettle: (ref: OverviewEntry["ref"]) => Promise<unknown>;
+  supported: boolean;
+  actions: OverviewActions;
 }) {
   const gt = useGT();
   const m = useMessages();
   const now = useOverviewNow();
-  const [settling, setSettling] = useState(false);
-  const triageDenied = useEnvironmentScopeDenied(
-    entry.environmentId,
-    AuthOrchestrationOperateScope,
+  const { enabled, allowSnooze, busy, settle, snooze } = useOverviewTriage(
+    entry,
+    supported,
+    actions,
   );
   const { thread, category } = entry;
-  const canSettle = supportsSettlement && !triageDenied;
   const waitedMs = overviewElapsedMs(overviewWaitingSince(entry), now);
   const waited = overviewDuration(waitedMs, m);
-  const settle = () => {
-    if (!canSettle || settling) return;
-    setSettling(true);
-    void onSettle(entry.ref).finally(() => setSettling(false));
-  };
   const statusLabel =
     category === "running" || category === "idle" ? null : m(ACTION_LABELS[category]);
   return (
-    <li className="group/overview-row flex min-w-0 items-start hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover">
+    <li className="flex min-w-0 items-center hover:bg-sidebar-row-hover focus-within:bg-sidebar-row-hover">
       <Link
         to="/$environmentId/$threadId"
         params={buildThreadRouteParams(entry.ref)}
@@ -292,11 +494,19 @@ function OverviewWaitingRow({
         data-overview-waiting-row=""
         aria-keyshortcuts={shortcut ? String(shortcut) : undefined}
         onKeyDown={(event) => {
-          if (event.key !== "e" || event.metaKey || event.ctrlKey || event.altKey) return;
+          if (
+            event.key !== "e" ||
+            event.repeat ||
+            event.nativeEvent.isComposing ||
+            event.metaKey ||
+            event.ctrlKey ||
+            event.altKey
+          )
+            return;
           event.preventDefault();
           settle();
         }}
-        className="block min-w-0 flex-1 px-3 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        className="block min-w-0 flex-1 ps-3 pe-1 py-1.5 outline-none focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
       >
         <div className="flex items-center gap-2">
           <span aria-hidden className="hidden w-5 shrink-0 @xl/overview:block">
@@ -360,15 +570,35 @@ function OverviewWaitingRow({
           </div>
         </div>
       </Link>
-      {canSettle ? (
-        <div className="shrink-0 pe-2 pt-1.5 opacity-100 transition-opacity sm:opacity-0 sm:group-hover/overview-row:opacity-100 sm:group-focus-within/overview-row:opacity-100">
+      {enabled ? (
+        <div className="flex shrink-0 items-center gap-0.5 pe-2 pointer-coarse:gap-4">
+          {allowSnooze ? (
+            <ThreadSnoozeMenu
+              environmentId={entry.environmentId}
+              label={gt`Revisit later`}
+              shortcut="S"
+              disabled={busy}
+              onSnooze={snooze}
+            >
+              <ClockIcon aria-hidden />
+            </ThreadSnoozeMenu>
+          ) : (
+            <SharedTooltipTrigger
+              label={gt`This thread can't be snoozed right now.`}
+              render={
+                <span className="flex size-6 items-center justify-center text-muted-foreground/60" />
+              }
+            >
+              <LockKeyholeIcon aria-hidden className="size-3" />
+            </SharedTooltipTrigger>
+          )}
           <SharedTooltipTrigger
             label={gt`Settle thread`}
             render={
               <Button
                 variant="ghost-muted"
-                size="icon-micro"
-                disabled={settling}
+                size="icon-xs"
+                disabled={busy}
                 aria-label={gt`Settle ${{ thread: thread.title }}`}
                 onClick={settle}
               />
@@ -611,16 +841,19 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
   const [waitFilter, setWaitFilter] = useState<OverviewWaitFilter | null>(null);
   const waitingHeadingId = useId();
   const runningHeadingId = useId();
+  const laterHeadingId = useId();
   const environments = useEnvironmentIdentities();
   const connected = new Set(useConnectedEnvironmentIds());
   const bootstrapped = useAllEnvironmentShellsBootstrapped();
   const serverConfigs = useServerConfigs();
-  const { settleThread } = useThreadActions();
+  const { snoozeThread, unsnoozeThread, settleThread } = useThreadActions();
+  const actions = { snoozeThread, unsnoozeThread, settleThread };
   const machines = new Map(environments.map(({ environmentId, label }) => [environmentId, label]));
   const { selectedMachineId, selectMachine } = overview;
   const rows = overviewPageRows(overview, { environmentId: selectedMachineId });
   const startNewThread = useOverviewNewThread(overview.groups);
-  const { waiting, running, totalCount } = rows;
+  const { waiting, running, later, totalCount } = rows;
+  const nextWake = later[0]?.until;
   const filtered =
     waitFilter === null
       ? waiting
@@ -655,13 +888,28 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
       if (event.defaultPrevented || event.metaKey || event.ctrlKey || event.altKey) return;
       if (event.isComposing || event.shiftKey) return;
       const digit = /^[1-9]$/.test(event.key);
-      if (!digit && event.key !== "j" && event.key !== "k") return;
+      if (!digit && event.key !== "j" && event.key !== "k" && event.key !== "s") return;
       if (isTypingTarget(event.target)) return;
       const list = waitingListRef.current;
       if (!list) return;
       const inside =
         event.target instanceof Node && scrollContainerRef.current?.contains(event.target);
       if (!inside && event.target !== document.body) return;
+      if (event.key === "s") {
+        if (event.repeat) return;
+        const item =
+          event.target === document.body
+            ? list.firstElementChild
+            : event.target instanceof Element
+              ? event.target.closest("li")
+              : null;
+        const trigger = item?.querySelector<HTMLButtonElement>('button[aria-keyshortcuts="S"]');
+        if (!trigger || !list.contains(trigger)) return;
+        event.preventDefault();
+        trigger.focus();
+        trigger.click();
+        return;
+      }
       if (digit) {
         const row = list.querySelector<HTMLAnchorElement>(
           `[data-overview-waiting-row][aria-keyshortcuts="${event.key}"]`,
@@ -691,7 +939,7 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
       onScroll={(event) => rememberOverviewScroll(router, event.currentTarget.scrollTop, scopeKey)}
       className="@container/overview min-h-0 flex-1 overflow-y-auto overscroll-y-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden"
     >
-      <div className="w-full px-4 py-3 lg:px-5">
+      <div className="w-full px-3 py-3 [--overview-ink:color-mix(in_oklab,var(--info)_70%,var(--foreground))] sm:px-4 lg:px-5">
         <header className="mb-3 flex flex-wrap items-center gap-x-3 gap-y-2">
           <div className="flex min-w-0 flex-1 flex-wrap items-baseline gap-x-3 gap-y-1">
             <h1 className="truncate text-lg font-semibold tracking-tight">{gt`Overview`}</h1>
@@ -701,8 +949,10 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
             <span className="hidden items-center gap-1.5 text-xs text-muted-foreground tabular-nums @6xl/overview:inline-flex">
               <span className="size-1.5 rounded-full bg-success" />
               {gt`In progress`} {running.length}
+              <span className="ms-1 size-1.5 rounded-full bg-(--overview-ink)" />
+              {gt`Revisit later`} {later.length}
               <span className="ms-1 size-1.5 rounded-full bg-muted-foreground/60" />
-              {gt`Idle`} {totalCount - waiting.length - running.length}
+              {gt`Idle`} {totalCount - waiting.length - running.length - later.length}
             </span>
           </div>
           {showCharts ? <ChartControls period={period} onPeriod={setPeriod} /> : null}
@@ -722,6 +972,7 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
                 <XIcon aria-hidden />
               </Button>
             ) : null}
+            <LauncherMotionToggle />
             <Button
               variant={showCharts ? "secondary" : "ghost-muted"}
               size="xs"
@@ -772,12 +1023,12 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
           </OverviewCharts>
         ) : null}
 
-        <div className="mb-4 grid grid-cols-1 items-start gap-3 @4xl/overview:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
+        <div className="mb-4 grid grid-cols-1 items-start gap-3 @4xl/overview:grid-cols-[minmax(0,1.35fr)_minmax(0,1fr)]">
           <DeckSection
             headingId={waitingHeadingId}
             title={gt`Waiting for you`}
             count={visibleWaiting.length}
-            tone="warning"
+            tone="waiting"
             footer={
               waiting.length > 0 ? (
                 <div className="flex items-center gap-2 truncate text-2xs text-muted-foreground tabular-nums">
@@ -807,13 +1058,13 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
                       machine={machines.get(entry.environmentId) ?? entry.environmentId}
                       showMachine={showMachineInRows || entry.offline}
                       shortcut={index < 9 ? index + 1 : undefined}
-                      supportsSettlement={serverConfigs.has(entry.environmentId)}
-                      onSettle={settleThread}
+                      supported={serverConfigs.has(entry.environmentId)}
+                      actions={actions}
                     />
                   ))}
                 </ul>
                 <div className="hidden border-t border-border px-3 py-1.5 text-2xs text-muted-foreground @xl/overview:block">
-                  {gt`1–9 to open · J/K to move · Enter to open · E to settle`}
+                  {gt`1–9 to open · J/K to move · Enter to open · S to snooze · E to settle`}
                 </div>
               </>
             ) : (
@@ -823,33 +1074,71 @@ function OverviewContent({ overview }: { overview: OverviewData }) {
             )}
           </DeckSection>
 
-          <DeckSection
-            headingId={runningHeadingId}
-            title={gt`In progress`}
-            count={running.length}
-            footer={
-              longestRun ? (
-                <span className="text-2xs text-muted-foreground tabular-nums">{gt`Longest ${{ duration: longestRun }}`}</span>
-              ) : null
-            }
-            tone="success"
-          >
-            {running.length > 0 ? (
-              <ul className="divide-y divide-border">
-                {running.map(({ entry, project }) => (
-                  <OverviewRunningRow
-                    key={entry.key}
-                    entry={entry}
-                    project={project}
-                    machine={machines.get(entry.environmentId) ?? entry.environmentId}
-                    showMachine={showMachineInRows || entry.offline}
-                  />
-                ))}
-              </ul>
-            ) : (
-              <p className="px-3 py-3 text-xs text-muted-foreground">{gt`No threads running`}</p>
-            )}
-          </DeckSection>
+          <div className="flex min-w-0 flex-col gap-3 @4xl/overview:sticky @4xl/overview:top-3">
+            <DeckSection
+              headingId={runningHeadingId}
+              title={gt`In progress`}
+              count={running.length}
+              footer={
+                longestRun ? (
+                  <span className="text-2xs text-muted-foreground tabular-nums">{gt`Longest ${{ duration: longestRun }}`}</span>
+                ) : null
+              }
+              tone="running"
+              className="order-2 @4xl/overview:order-none"
+            >
+              {running.length > 0 ? (
+                <ul className="divide-y divide-border overflow-y-auto [scrollbar-width:none] @4xl/overview:max-h-[32dvh] [&::-webkit-scrollbar]:hidden">
+                  {running.map(({ entry, project }) => (
+                    <OverviewRunningRow
+                      key={entry.key}
+                      entry={entry}
+                      project={project}
+                      machine={machines.get(entry.environmentId) ?? entry.environmentId}
+                      showMachine={showMachineInRows || entry.offline}
+                    />
+                  ))}
+                </ul>
+              ) : (
+                <p className="px-3 py-3 text-xs text-muted-foreground">{gt`No threads running`}</p>
+              )}
+            </DeckSection>
+            <DeckSection
+              headingId={laterHeadingId}
+              title={gt`Revisit later`}
+              count={later.length}
+              tone="later"
+              footer={
+                nextWake && !isIndefiniteSnooze(nextWake) ? (
+                  <span className="block truncate text-2xs tabular-nums text-muted-foreground">
+                    {gt`Next in ${{ duration: snoozeWakeLabel(nextWake, { now: new Date(now).toISOString() }, m) }}`}
+                  </span>
+                ) : null
+              }
+            >
+              {later.length ? (
+                <ol className="overflow-y-auto [scrollbar-width:none] @4xl/overview:max-h-[42dvh] [&::-webkit-scrollbar]:hidden">
+                  {later.map(({ entry, project, until }) => (
+                    <OverviewLaterRow
+                      key={entry.key}
+                      entry={entry}
+                      project={project}
+                      until={until}
+                      machine={machines.get(entry.environmentId) ?? entry.environmentId}
+                      showMachine={showMachineInRows || entry.offline}
+                      supported={serverConfigs.has(entry.environmentId)}
+                      actions={actions}
+                    />
+                  ))}
+                </ol>
+              ) : (
+                <p className="flex items-center gap-1.5 px-3 py-3 text-xs text-muted-foreground">
+                  <ClockIcon aria-hidden className="size-3.5 shrink-0" />
+                  {gt`Use the clock on a waiting thread to bring it back later.`}
+                </p>
+              )}
+            </DeckSection>
+          </div>
         </div>
 
         {bootstrapped && overview.groups.length === 0 ? <NoProjectsPrompt /> : null}

@@ -15,7 +15,7 @@
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/lookwell/overview-dark.png" />
-  <img src="./.github/lookwell/overview-light.png" width="100%" alt="Lookwell Overview with thread activity, token usage and machine load above the waiting and running queues" />
+  <img src="./.github/lookwell/overview-light.png" width="100%" alt="Lookwell Overview with merged thread activity and token usage curves, machine load, waiting, running and revisit-later queues" />
 </picture>
 
 ## Why
@@ -27,11 +27,12 @@ Lookwell gives me one place to see what needs my attention. I open a thread, ans
 ## What it adds
 
 - **Waiting queue.** See the newest requests first. Filter by type or wait time and group counts by project, model or machine. Reading a completed thread keeps it in the queue until you settle it.
-- **Keyboard shortcuts.** Press `1`–`9` to open a numbered thread, or use `J`/`K` to move and `Enter` to open. Press `E` on a focused row to settle it. You can undo this.
-- **Activity and usage.** Compare thread activity with token usage on a shared timeline over 24 hours, 7 days or 30 days. Completion and failure counts use the latest run of each loaded thread, including settled threads.
+- **Keyboard shortcuts.** Press `1`–`9` to open a numbered thread, or use `J`/`K` to move and `Enter` to open. Press `S` on a focused row to snooze it, or `E` to settle it. Both can be undone.
+- **Revisit later.** Snooze waiting threads from Overview or chat using presets or a custom time. Reschedule or wake them inline, collapse deck sections to reduce noise, and undo reschedules back to their prior wake time.
+- **Activity and usage.** Compare thread activity with token usage on one dual-axis smooth curve over 24 hours, 7 days or 30 days. Completion and failure counts use the latest run of each loaded thread, including settled threads.
 - **Machine load.** Select a machine to filter Overview by host. Running threads are flagged after 15 minutes of silence.
 - **Remaining quota at a glance.** The status bar shows each provider's weekly limit next to live CPU and RAM per machine.
-- **Floating Overview launcher.** Drag the cat to a convenient spot. It remembers its position on each device and hides while Overview is open.
+- **Floating Overview launcher.** Drag the cat to a convenient spot. It remembers its position on each device, hides while Overview is open, and lets you pause its idle and gaze animations from the Overview header (respecting reduced motion).
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="./.github/lookwell/status-bar-dark.png" />

@@ -39,9 +39,15 @@ const SCROLL =
 const HEADING = "flex shrink-0 items-center gap-1.5 text-xs font-semibold text-foreground";
 const DOT = "inline-block size-1.5 shrink-0 rounded-full bg-current";
 const INK = "text-(--overview-ink)";
+const ACTIVITY_INK = "text-(--overview-activity-ink)";
 const TOKEN_TONES = ["text-foreground/70", INK, "text-foreground/40", "text-foreground/25"];
 const TYPES = ["reply", "approval", "error", "review"] as const;
 const AGES = ["recent", "hour", "day", "older"] as const;
+const CHART_WIDTH = 600;
+const CHART_HEIGHT = 116;
+const PLOT_TOP = 10;
+const PLOT_BOTTOM = 108;
+const PLOT_HEIGHT = PLOT_BOTTOM - PLOT_TOP;
 export const WAIT_LABELS = {
   reply: msg`Needs reply`,
   approval: msg`Needs approval`,
@@ -164,51 +170,147 @@ function WaitChart({ rows, now, filter, onFilter }: WaitProps) {
   );
 }
 
-type Sample = { at: number; value: number; created?: number; failed?: number };
+type CurvePoint = { readonly x: number; readonly y: number };
 
-type Cursor = {
-  hovered: number | null;
-  onHover: (index: number | null) => void;
+function clampPlotY(y: number): number {
+  return Math.max(PLOT_TOP, Math.min(PLOT_BOTTOM, y));
+}
+
+function monotoneTangents(points: readonly CurvePoint[]): readonly number[] {
+  const count = points.length;
+  if (count < 2) return [0];
+
+  const slopes: number[] = [];
+  for (let index = 0; index < count - 1; index += 1) {
+    const dx = (points[index + 1]?.x ?? 0) - (points[index]?.x ?? 0);
+    const dy = (points[index + 1]?.y ?? 0) - (points[index]?.y ?? 0);
+    slopes.push(dx === 0 ? 0 : dy / dx);
+  }
+
+  const tangents: number[] = Array.from({ length: count }, () => 0);
+  tangents[0] = slopes[0] ?? 0;
+  tangents[count - 1] = slopes[count - 2] ?? 0;
+  for (let index = 1; index < count - 1; index += 1) {
+    const previous = slopes[index - 1] ?? 0;
+    const next = slopes[index] ?? 0;
+    tangents[index] = previous * next <= 0 ? 0 : (previous + next) / 2;
+  }
+
+  for (let index = 0; index < count - 1; index += 1) {
+    const slope = slopes[index] ?? 0;
+    if (slope === 0) {
+      tangents[index] = 0;
+      tangents[index + 1] = 0;
+      continue;
+    }
+    const a = (tangents[index] ?? 0) / slope;
+    const b = (tangents[index + 1] ?? 0) / slope;
+    const magnitude = a * a + b * b;
+    if (magnitude > 9) {
+      const scale = 3 / Math.sqrt(magnitude);
+      tangents[index] = scale * a * slope;
+      tangents[index + 1] = scale * b * slope;
+    }
+  }
+
+  return tangents;
+}
+
+function monotoneCurvePath(points: readonly CurvePoint[]): string {
+  if (points.length < 2) return "";
+  const tangents = monotoneTangents(points);
+  const first = points[0]!;
+  let path = `M${first.x.toFixed(2)},${first.y.toFixed(2)}`;
+  for (let index = 0; index < points.length - 1; index += 1) {
+    const from = points[index]!;
+    const to = points[index + 1]!;
+    const dx = to.x - from.x;
+    const c1x = from.x + dx / 3;
+    const c1y = clampPlotY(from.y + ((tangents[index] ?? 0) * dx) / 3);
+    const c2x = to.x - dx / 3;
+    const c2y = clampPlotY(to.y - ((tangents[index + 1] ?? 0) * dx) / 3);
+    path += ` C${c1x.toFixed(2)},${c1y.toFixed(2)} ${c2x.toFixed(2)},${c2y.toFixed(2)} ${to.x.toFixed(2)},${to.y.toFixed(2)}`;
+  }
+  return path;
+}
+
+function monotoneAreaPath(points: readonly CurvePoint[], curve: string): string {
+  if (points.length < 2 || curve === "") return "";
+  const first = points[0]!;
+  const last = points[points.length - 1]!;
+  return `${curve} L${last.x.toFixed(2)},${PLOT_BOTTOM} L${first.x.toFixed(2)},${PLOT_BOTTOM} Z`;
+}
+
+type ActivityPoint = {
+  readonly at: number;
+  readonly created: number;
+  readonly completed: number;
+  readonly failed: number;
 };
 
-function Trend({
+type CombinedSample = ActivityPoint & {
+  readonly tokens: number;
+};
+
+function DualTrendChart({
   samples,
   period,
   heading,
   trailing,
+  details,
+  hasUsage,
   estimate,
-  showAxis = true,
-  cursor,
+  hovered,
+  onHover,
 }: {
-  samples: readonly Sample[];
+  samples: readonly CombinedSample[];
   period: OverviewPeriod;
   heading: ReactNode;
   trailing: ReactNode;
-  estimate?: string;
-  showAxis?: boolean;
-  cursor: Cursor;
+  details?: ReactNode | undefined;
+  hasUsage: boolean;
+  estimate?: string | undefined;
+  hovered: number | null;
+  onHover: (index: number | null) => void;
 }) {
   const gt = useGT();
   const locale = useLocale();
-  const gradient = useId();
-  const tokens = estimate !== undefined;
-  const { hovered, onHover } = cursor;
-  const peak = Math.max(1, ...samples.map((p) => Math.max(p.value, p.created ?? 0, p.failed ?? 0)));
-  const unit = 600 / samples.length;
-  const centers = samples.map(({ value }, i) => ({
+  const tokenGradient = useId();
+  const activityGradient = useId();
+  if (samples.length === 0) return null;
+
+  const unit = CHART_WIDTH / samples.length;
+  const tokenPeak = Math.max(1, ...samples.map((p) => p.tokens));
+  const activityPeak = Math.max(
+    1,
+    ...samples.map((p) => Math.max(p.created, p.completed, p.failed)),
+  );
+  const toY = (value: number, peak: number) => PLOT_BOTTOM - (value * PLOT_HEIGHT) / peak;
+
+  const tokenPoints = samples.map((p, i) => ({
     x: (i + 0.5) * unit,
-    y: 78 - (value * 70) / peak,
+    y: toY(p.tokens, tokenPeak),
   }));
-  const first = centers[0]!;
-  const last = centers[centers.length - 1]!;
-  const curve = centers
-    .map(({ x, y }, i) => {
-      const previous = centers[i - 1];
-      return previous
-        ? `C${previous.x + unit * 0.38},${previous.y} ${x - unit * 0.38},${y} ${x},${y}`
-        : `M${x},${y}`;
-    })
-    .join(" ");
+  const completedPoints = samples.map((p, i) => ({
+    x: (i + 0.5) * unit,
+    y: toY(p.completed, activityPeak),
+  }));
+  const createdPoints = samples.map((p, i) => ({
+    x: (i + 0.5) * unit,
+    y: toY(p.created, activityPeak),
+  }));
+  const failedPoints = samples.map((p, i) => ({
+    x: (i + 0.5) * unit,
+    y: toY(p.failed, activityPeak),
+  }));
+
+  const tokenCurve = monotoneCurvePath(tokenPoints);
+  const tokenArea = monotoneAreaPath(tokenPoints, tokenCurve);
+  const completedCurve = monotoneCurvePath(completedPoints);
+  const completedArea = monotoneAreaPath(completedPoints, completedCurve);
+  const createdCurve = monotoneCurvePath(createdPoints);
+  const failedCurve = monotoneCurvePath(failedPoints);
+
   const formatter = new Intl.DateTimeFormat(
     locale,
     period === 1
@@ -222,155 +324,245 @@ function Trend({
     day: "numeric",
     ...(period === 1 ? { hour: "2-digit", minute: "2-digit" } : {}),
   });
-  const selected = hovered === null ? null : samples[hovered];
-  const total = samples.reduce((s, p) => s + p.value, 0);
-  const created = samples.reduce((s, p) => s + (p.created ?? 0), 0);
-  const failed = samples.reduce((s, p) => s + (p.failed ?? 0), 0);
-  const series = tokens
-    ? [
-        { label: gt`Tokens`, value: formatTokens(selected?.value ?? total), mark: null },
-        { label: gt`API estimate`, value: estimate, mark: null },
-      ]
-    : [
-        {
-          label: gt`Created`,
-          value: selected?.created ?? created,
-          mark: "size-1.5 rounded-xs bg-foreground/25",
-        },
-        {
-          label: gt`Completed`,
-          value: selected?.value ?? total,
-          mark: "size-1.5 rounded-xs bg-(--overview-ink)",
-        },
-        {
-          label: gt`Failed`,
-          value: selected?.failed ?? failed,
-          mark: "size-1.5 rounded-xs bg-foreground/65",
-        },
-      ];
+
+  const selected = hovered === null ? null : (samples[hovered] ?? null);
+  const tokenTotal = samples.reduce((s, p) => s + p.tokens, 0);
+  const createdTotal = samples.reduce((s, p) => s + p.created, 0);
+  const completedTotal = samples.reduce((s, p) => s + p.completed, 0);
+  const failedTotal = samples.reduce((s, p) => s + p.failed, 0);
+  const displayedFailed = selected?.failed ?? failedTotal;
   const ticks = period === 7 ? 7 : 5;
+
   return (
-    <div className="@container/trend flex min-h-0 flex-1 flex-col gap-1">
-      <div
-        className={cn(
-          "flex flex-wrap items-center gap-x-3 gap-y-0.5 text-2xs text-muted-foreground tabular-nums @min-[22rem]/trend:flex-nowrap",
-          !tokens && "@min-[22rem]/trend:min-h-6",
-        )}
-      >
+    <div className="@container/trend flex min-h-0 flex-1 flex-col gap-1.5">
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground tabular-nums">
         {heading}
-        <div className="order-last flex w-full min-w-0 items-center gap-3 @min-[22rem]/trend:order-none @min-[22rem]/trend:w-auto">
-          {series.map(({ label, value, mark }) => (
-            <span key={label} className="flex min-w-0 items-center gap-1">
-              {mark ? <span aria-hidden className={cn("shrink-0", mark)} /> : null}
-              <span className="truncate">{label}</span>
-              <strong className="text-xs font-semibold text-foreground">{value}</strong>
-            </span>
-          ))}
+        <div className="ms-auto flex shrink-0 items-center gap-2.5 text-end">
+          {selected ? (
+            <span className="font-medium text-foreground">{full.format(selected.at)}</span>
+          ) : (
+            trailing
+          )}
+          {details}
         </div>
-        <div className="ms-auto shrink-0 text-end">
-          {selected && !tokens ? full.format(selected.at) : trailing}
+      </div>
+      <div className="flex flex-wrap items-center gap-x-3 gap-y-1 text-2xs text-muted-foreground tabular-nums">
+        {hasUsage ? (
+          <>
+            <div data-overview-usage="" className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+              <span className="flex min-w-0 items-center gap-1">
+                <span
+                  aria-hidden
+                  className="h-0.5 w-2.5 shrink-0 rounded-full bg-(--overview-ink)"
+                />
+                <span className="truncate">{gt`Tokens`}</span>
+                <strong className="text-xs font-semibold text-foreground">
+                  {formatTokens(selected?.tokens ?? tokenTotal)}
+                </strong>
+              </span>
+              {estimate !== undefined ? (
+                <span className="flex min-w-0 items-center gap-1">
+                  <span className="truncate">{gt`API estimate`}</span>
+                  <strong className="text-xs font-semibold text-foreground">{estimate}</strong>
+                </span>
+              ) : null}
+            </div>
+            <span aria-hidden className="hidden h-2.5 w-px bg-border/80 @min-[26rem]/trend:block" />
+          </>
+        ) : null}
+        <div className="flex flex-wrap items-center gap-x-3 gap-y-0.5">
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              aria-hidden
+              className="h-0.5 w-2.5 shrink-0 rounded-full bg-(--overview-activity-ink)"
+            />
+            <span className="truncate">{gt`Completed`}</span>
+            <strong className="text-xs font-semibold text-foreground">
+              {selected?.completed ?? completedTotal}
+            </strong>
+          </span>
+          <span className="flex min-w-0 items-center gap-1">
+            <span
+              aria-hidden
+              className="h-0 w-2.5 shrink-0 border-t border-dashed border-foreground/55"
+            />
+            <span className="truncate">{gt`Created`}</span>
+            <strong className="text-xs font-semibold text-foreground">
+              {selected?.created ?? createdTotal}
+            </strong>
+          </span>
+          <span
+            className={cn("flex min-w-0 items-center gap-1", displayedFailed === 0 && "opacity-60")}
+          >
+            <span aria-hidden className="size-1.5 shrink-0 rounded-full bg-destructive/80" />
+            <span className="truncate">{gt`Failed`}</span>
+            <strong className="text-xs font-semibold text-foreground">{displayedFailed}</strong>
+          </span>
         </div>
       </div>
       <div
-        className={cn("relative ms-10 flex-1", tokens ? "min-h-9" : "min-h-12")}
+        className={cn("relative min-h-24 flex-1", hasUsage ? "ms-10 me-7" : "ms-7")}
         onPointerLeave={() => onHover(null)}
       >
         <div
           aria-hidden
-          className="absolute end-full top-[10%] bottom-[4%] flex flex-col justify-between pe-1.5 text-end text-2xs leading-none tabular-nums text-muted-foreground"
+          className={cn(
+            "absolute end-full top-[9%] bottom-[7%] flex flex-col justify-between pe-1.5 text-end text-2xs leading-none tabular-nums",
+            hasUsage ? "text-(--overview-ink)/80" : "text-muted-foreground",
+          )}
         >
-          <span className="-translate-y-1/2">{tokens ? formatTokens(peak) : peak}</span>
+          <span className="-translate-y-1/2">
+            {hasUsage ? formatTokens(tokenPeak) : activityPeak}
+          </span>
           <span className="translate-y-1/2">0</span>
         </div>
+        {hasUsage ? (
+          <div
+            aria-hidden
+            className="absolute start-full top-[9%] bottom-[7%] flex flex-col justify-between ps-1.5 text-start text-2xs leading-none tabular-nums text-(--overview-activity-ink)/85"
+          >
+            <span className="-translate-y-1/2">{activityPeak}</span>
+            <span className="translate-y-1/2">0</span>
+          </div>
+        ) : null}
         <svg
-          viewBox="0 0 600 81"
+          viewBox={`0 0 ${CHART_WIDTH} ${CHART_HEIGHT}`}
           preserveAspectRatio="none"
           aria-hidden
-          className={cn("absolute inset-0 size-full", INK)}
+          className="absolute inset-0 size-full"
         >
           <defs>
-            <linearGradient id={gradient} x1="0" y1="0" x2="0" y2="1">
-              <stop offset="0" stopColor="currentColor" stopOpacity=".22" />
-              <stop offset="1" stopColor="currentColor" stopOpacity="0" />
+            <linearGradient id={tokenGradient} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="var(--overview-ink)" stopOpacity=".2" />
+              <stop offset="0.72" stopColor="var(--overview-ink)" stopOpacity=".04" />
+              <stop offset="1" stopColor="var(--overview-ink)" stopOpacity="0" />
+            </linearGradient>
+            <linearGradient id={activityGradient} x1="0" y1="0" x2="0" y2="1">
+              <stop offset="0" stopColor="var(--overview-activity-ink)" stopOpacity=".16" />
+              <stop offset="1" stopColor="var(--overview-activity-ink)" stopOpacity="0" />
             </linearGradient>
           </defs>
-          {[8, 43, 78].map((y) => (
+          {[PLOT_TOP, (PLOT_TOP + PLOT_BOTTOM) / 2, PLOT_BOTTOM].map((y) => (
             <path
               key={y}
-              d={`M0 ${y}H600`}
+              d={`M0 ${y}H${CHART_WIDTH}`}
               className="stroke-foreground/8"
-              strokeDasharray={y === 78 ? undefined : "3 5"}
+              strokeDasharray={y === PLOT_BOTTOM ? undefined : "3 5"}
+              vectorEffect="non-scaling-stroke"
             />
           ))}
-          {tokens
-            ? total > 0 && (
-                <>
-                  <path d={`${curve} L${last.x} 78 L${first.x} 78 Z`} fill={`url(#${gradient})`} />
-                  <path
-                    d={curve}
-                    fill="none"
-                    stroke="currentColor"
-                    strokeWidth="1.75"
-                    strokeLinecap="round"
-                    vectorEffect="non-scaling-stroke"
-                  />
-                </>
-              )
-            : samples.map(({ at, created, value, failed }, i) => {
-                const bars = [
-                  { count: created ?? 0, fill: "fill-foreground/20" },
-                  { count: value, fill: "fill-current" },
-                  { count: failed ?? 0, fill: "fill-foreground/65" },
-                ].filter(({ count }) => count > 0);
-                const width = Math.min(unit * 0.23, 16);
-                const gap = Math.min(width * 0.25, 2);
-                return (
-                  <g key={at}>
-                    {bars.map(({ count, fill }, index) => {
-                      const height = (70 * count) / peak;
-                      const offset = (index - (bars.length - 1) / 2) * (width + gap);
-                      return (
-                        <rect
-                          key={fill}
-                          className={fill}
-                          x={(i + 0.5) * unit + offset - width / 2}
-                          y={78 - height}
-                          width={width}
-                          height={height}
-                          rx={Math.min(width / 4, 3)}
-                        />
-                      );
-                    })}
-                  </g>
-                );
-              })}
+          {hasUsage && tokenTotal > 0 ? (
+            <>
+              {tokenArea ? <path d={tokenArea} fill={`url(#${tokenGradient})`} /> : null}
+              {tokenCurve ? (
+                <path
+                  d={tokenCurve}
+                  fill="none"
+                  className={INK}
+                  stroke="currentColor"
+                  strokeWidth="1.85"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </>
+          ) : null}
+          {createdTotal > 0 && createdCurve ? (
+            <path
+              d={createdCurve}
+              fill="none"
+              className="stroke-foreground/40"
+              strokeWidth="1.35"
+              strokeDasharray="4 3.5"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
+          {completedTotal > 0 ? (
+            <>
+              {!hasUsage && completedArea ? (
+                <path d={completedArea} fill={`url(#${activityGradient})`} />
+              ) : null}
+              {completedCurve ? (
+                <path
+                  d={completedCurve}
+                  fill="none"
+                  className={ACTIVITY_INK}
+                  stroke="currentColor"
+                  strokeWidth="1.75"
+                  strokeLinecap="round"
+                  vectorEffect="non-scaling-stroke"
+                />
+              ) : null}
+            </>
+          ) : null}
+          {failedTotal > 0 && failedCurve ? (
+            <path
+              d={failedCurve}
+              fill="none"
+              className="stroke-destructive/80"
+              strokeWidth="1.5"
+              strokeLinecap="round"
+              vectorEffect="non-scaling-stroke"
+            />
+          ) : null}
         </svg>
         <div className="absolute inset-0 flex">
           {samples.map((sample, i) => {
-            const point = centers[i]!;
+            const isHovered = hovered === i;
             const label = full.format(sample.at);
             return (
               <div
                 key={sample.at}
                 onPointerEnter={() => onHover(i)}
                 onPointerDown={() => onHover(i)}
-                className={cn("relative flex-1 rounded-sm", hovered === i && "bg-foreground/5")}
+                className={cn("relative flex-1 rounded-sm", isHovered && "bg-foreground/[0.035]")}
               >
                 <span className="sr-only">
-                  {label} ·{" "}
-                  {tokens
-                    ? formatTokens(sample.value)
-                    : `${gt`Created`} ${sample.created} · ${gt`Completed`} ${sample.value} · ${gt`Failed`} ${sample.failed}`}
+                  {label} · {hasUsage ? `${gt`Tokens`} ${formatTokens(sample.tokens)} · ` : ""}
+                  {`${gt`Created`} ${sample.created} · ${gt`Completed`} ${sample.completed} · ${gt`Failed`} ${sample.failed}`}
                 </span>
-                {tokens && (hovered === i || (period === 7 && sample.value > 0)) ? (
+                {isHovered ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute top-[9%] bottom-[7%] left-1/2 w-px -translate-x-1/2 bg-foreground/15"
+                  />
+                ) : null}
+                {createdTotal > 0 && isHovered ? (
+                  <span
+                    aria-hidden
+                    className="pointer-events-none absolute left-1/2 size-1.5 -translate-1/2 rounded-full bg-foreground/50 ring-2 ring-card"
+                    style={{ top: `${(createdPoints[i]!.y * 100) / CHART_HEIGHT}%` }}
+                  />
+                ) : null}
+                {isHovered || (period === 7 && sample.completed > 0) ? (
                   <span
                     aria-hidden
                     className={cn(
-                      "absolute left-1/2 size-1 -translate-1/2 rounded-full bg-current ring-1 ring-background",
-                      INK,
-                      hovered === i && "size-1.5 ring-2",
+                      "pointer-events-none absolute left-1/2 -translate-1/2 rounded-full bg-(--overview-activity-ink) ring-card",
+                      isHovered ? "size-1.5 ring-2" : "size-1 ring-1",
                     )}
-                    style={{ top: `${(point.y * 100) / 81}%` }}
+                    style={{ top: `${(completedPoints[i]!.y * 100) / CHART_HEIGHT}%` }}
+                  />
+                ) : null}
+                {failedTotal > 0 && (isHovered || sample.failed > 0) ? (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "pointer-events-none absolute left-1/2 -translate-1/2 rounded-full bg-destructive ring-card",
+                      isHovered ? "size-1.5 ring-2" : "size-1 ring-1",
+                    )}
+                    style={{ top: `${(failedPoints[i]!.y * 100) / CHART_HEIGHT}%` }}
+                  />
+                ) : null}
+                {hasUsage && (isHovered || (period === 7 && sample.tokens > 0)) ? (
+                  <span
+                    aria-hidden
+                    className={cn(
+                      "pointer-events-none absolute left-1/2 -translate-1/2 rounded-full bg-(--overview-ink) ring-card",
+                      isHovered ? "size-2 ring-2" : "size-1 ring-1",
+                    )}
+                    style={{ top: `${(tokenPoints[i]!.y * 100) / CHART_HEIGHT}%` }}
                   />
                 ) : null}
               </div>
@@ -378,26 +570,22 @@ function Trend({
           })}
         </div>
       </div>
-      {showAxis && (
-        <div
-          className={cn(
-            "ms-10 flex justify-between text-2xs text-muted-foreground tabular-nums",
-            period === 7 && "justify-around",
-          )}
-        >
-          {Array.from({ length: ticks }, (_, i) => {
-            const sample = samples[Math.round((i * (samples.length - 1)) / (ticks - 1))]!;
-            return (
-              <span
-                key={sample.at}
-                className={cn("truncate", period === 7 && "flex-1 text-center")}
-              >
-                {formatter.format(sample.at)}
-              </span>
-            );
-          })}
-        </div>
-      )}
+      <div
+        className={cn(
+          "flex justify-between text-2xs text-muted-foreground tabular-nums",
+          hasUsage ? "ms-10 me-7" : "ms-7",
+          period === 7 && "justify-around",
+        )}
+      >
+        {Array.from({ length: ticks }, (_, i) => {
+          const sample = samples[Math.round((i * (samples.length - 1)) / (ticks - 1))]!;
+          return (
+            <span key={sample.at} className={cn("truncate", period === 7 && "flex-1 text-center")}>
+              {formatter.format(sample.at)}
+            </span>
+          );
+        })}
+      </div>
     </div>
   );
 }
@@ -418,8 +606,7 @@ function ActivityCharts({
   groups,
   environmentId,
   machines,
-  cursor,
-}: ActivityProps & { cursor: Cursor }) {
+}: ActivityProps) {
   const gt = useGT();
   const [dimension, setDimension] = useState<OverviewDimension>("project");
   const { points, completed } = overviewActivity({
@@ -438,12 +625,11 @@ function ActivityCharts({
         period={period}
         now={now}
         environmentId={environmentId}
-        cursor={cursor}
         detail={detail}
         activity={points.map((p) => ({
           at: p.start,
-          value: p.completed,
           created: p.created,
+          completed: p.completed,
           failed: p.failed,
         }))}
       />
@@ -529,13 +715,11 @@ function UsageCharts({
   now,
   period,
   environmentId,
-  cursor,
   detail,
   activity,
 }: Pick<ActivityProps, "period" | "now" | "environmentId"> & {
-  cursor: Cursor;
   detail: string;
-  activity: readonly Sample[];
+  activity: readonly ActivityPoint[];
 }) {
   const gt = useGT();
   const m = useMessages();
@@ -545,6 +729,7 @@ function UsageCharts({
       ? makeWindow(period, new Date(overviewHourlyEnd(now)), "hour")
       : makeWindow(period, new Date(now)),
   );
+  const [hovered, setHovered] = useState<number | null>(null);
   const { merged, selectedEnvironments, isPartial } = useUsage(
     usageWindow,
     environmentId === null ? null : new Set([environmentId]),
@@ -562,6 +747,27 @@ function UsageCharts({
           (source) => source.status === "partial" || source.status === "failed",
         ),
     );
+  const hasUsage = merged.records > 0;
+  const usageSeries = hasUsage
+    ? usageWindow.sinceTime && usageWindow.untilTime
+      ? enumerateHourStarts(usageWindow.sinceTime, usageWindow.untilTime).map((hour) => {
+          const row = merged.hourly.find((item) => item.hourStart === hour);
+          return { at: Date.parse(hour), value: row?.totalTokens ?? 0, costUsd: row?.costUsd ?? 0 };
+        })
+      : enumerateDays(usageWindow.sinceDay, usageWindow.untilDay).map((day) => {
+          const row = merged.daily.find((item) => item.day === day);
+          return {
+            at: Date.parse(`${day}T12:00:00`),
+            value: row?.totalTokens ?? 0,
+            costUsd: row?.costUsd ?? 0,
+          };
+        })
+    : [];
+  const combinedSamples: CombinedSample[] = activity.map((point, index) => ({
+    ...point,
+    tokens: hasUsage ? (usageSeries[index]?.value ?? 0) : 0,
+  }));
+  const estimateUsd = hovered === null ? merged.costUsd : usageSeries[hovered]?.costUsd;
   const details = (
     <Link
       to="/usage"
@@ -571,8 +777,8 @@ function UsageCharts({
       <ArrowUpRightIcon aria-hidden className="size-3" />
     </Link>
   );
-  const activityPlot = (
-    <Trend
+  const trendChart = (
+    <DualTrendChart
       heading={
         <SharedTooltipTrigger
           label={detail}
@@ -589,21 +795,30 @@ function UsageCharts({
         period !== 1 ? (
           <span className="whitespace-nowrap">
             {gt`Finished today`}{" "}
-            <b className="font-medium text-foreground">{activity.at(-1)?.value}</b>
+            <b className="font-medium text-foreground">{activity.at(-1)?.completed}</b>
           </span>
         ) : null
       }
-      cursor={cursor}
+      details={hasUsage ? details : undefined}
+      hasUsage={hasUsage}
+      estimate={
+        hasUsage
+          ? estimateUsd === undefined || partial || merged.costQuality.unpricedShare > 0
+            ? gt`Unavailable`
+            : formatUsd(estimateUsd, locale)
+          : undefined
+      }
       period={period}
-      samples={activity}
-      showAxis={merged.records === 0}
+      samples={combinedSamples}
+      hovered={hovered}
+      onHover={setHovered}
     />
   );
-  const trendCard = cn(PANEL, "order-1 gap-3 @4xl/overview:flex-[1.45]");
-  if (merged.records === 0) {
+  const trendCard = cn(PANEL, "order-1 gap-2 @4xl/overview:flex-[1.45]");
+  if (!hasUsage) {
     return (
       <div className={trendCard}>
-        {activityPlot}
+        {trendChart}
         <div
           role="status"
           data-overview-usage=""
@@ -625,40 +840,9 @@ function UsageCharts({
   }
   const segments = tokenTypeSegments(merged);
   const models = sortModelsByTokens(merged.models);
-  const series =
-    usageWindow.sinceTime && usageWindow.untilTime
-      ? enumerateHourStarts(usageWindow.sinceTime, usageWindow.untilTime).map((hour) => {
-          const row = merged.hourly.find((item) => item.hourStart === hour);
-          return { at: Date.parse(hour), value: row?.totalTokens ?? 0, costUsd: row?.costUsd ?? 0 };
-        })
-      : enumerateDays(usageWindow.sinceDay, usageWindow.untilDay).map((day) => {
-          const row = merged.daily.find((item) => item.day === day);
-          return {
-            at: Date.parse(`${day}T12:00:00`),
-            value: row?.totalTokens ?? 0,
-            costUsd: row?.costUsd ?? 0,
-          };
-        });
-  const estimate = cursor.hovered === null ? merged.costUsd : series[cursor.hovered]?.costUsd;
   return (
     <>
-      <div className={trendCard}>
-        {activityPlot}
-        <div data-overview-usage="" className="flex flex-1 flex-col">
-          <Trend
-            heading={<h2 className={HEADING}>{gt`Usage`}</h2>}
-            trailing={details}
-            estimate={
-              estimate === undefined || partial || merged.costQuality.unpricedShare > 0
-                ? gt`Unavailable`
-                : formatUsd(estimate, locale)
-            }
-            period={period}
-            samples={series}
-            cursor={cursor}
-          />
-        </div>
-      </div>
+      <div className={trendCard}>{trendChart}</div>
       <div className={cn(PANEL, "order-3 @4xl/overview:flex-[1.08]")}>
         <div className="flex min-h-6 min-w-0 items-center justify-between gap-1">
           <h2 className={HEADING}>{gt`Tokens by type`}</h2>
@@ -738,15 +922,13 @@ function UsageCharts({
 }
 
 export function OverviewCharts({ children, ...props }: ActivityProps & { children: ReactNode }) {
-  const [hovered, onHover] = useState<number | null>(null);
-  const cursor = { hovered, onHover };
   return (
     <div
       data-overview-charts=""
-      className="mb-3 flex min-w-0 flex-col gap-2 [--overview-ink:color-mix(in_oklab,var(--info)_70%,var(--foreground))]"
+      className="mb-3 flex min-w-0 flex-col gap-2 [--overview-activity-ink:color-mix(in_oklab,var(--success)_78%,var(--foreground))] [--overview-ink:color-mix(in_oklab,var(--info)_70%,var(--foreground))]"
     >
       <div className="flex min-w-0 snap-x snap-mandatory gap-2 overflow-x-auto overscroll-x-contain [scrollbar-width:none] [&::-webkit-scrollbar]:hidden @4xl/overview:snap-none">
-        <ActivityCharts {...props} cursor={cursor} />
+        <ActivityCharts {...props} />
       </div>
       {children}
     </div>

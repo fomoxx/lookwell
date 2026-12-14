@@ -267,6 +267,18 @@ describe("settle and snooze Undo", () => {
     });
   });
 
+  it("restores the previous wake time when a reschedule is undone", async () => {
+    const original = "2099-01-01T00:00:00.000Z";
+    threadShell.snoozedUntil = original;
+    await useThreadActions().snoozeThread(target, "2100-01-01T00:00:00.000Z");
+    await currentUndo()();
+    expect(commands.snooze).toHaveBeenLastCalledWith({
+      environmentId: target.environmentId,
+      input: { threadId: target.threadId, snoozedUntil: original },
+    });
+    expect(commands.unsnooze).not.toHaveBeenCalled();
+  });
+
   // regression: #12972 the sidebar undo notice must reverse a snooze
   it("wakes the thread from the snooze notice", async () => {
     const add = vi.spyOn(toastManager, "add").mockReturnValue("toast");

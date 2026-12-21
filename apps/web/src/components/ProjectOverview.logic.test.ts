@@ -23,7 +23,6 @@ import {
   overviewRunningTimestamp,
   rememberOverviewProjectOrder,
 } from "./ProjectOverview.logic";
-import { sortSidebarV2ProjectGroups } from "./Sidebar.logic";
 
 describe("project overview", () => {
   it("keeps the sidebar's project and thread order across environments and omits moved-only tabs", () => {
@@ -182,12 +181,7 @@ describe("project overview", () => {
     const delegatedUnderParent = new Set<string>();
     const show = (projectOrder: string[], currentThreads: typeof threads, currentGroups = groups) =>
       buildProjectOverview({
-        groups: sortSidebarV2ProjectGroups(
-          currentGroups,
-          currentThreads,
-          "updated_at",
-          delegatedUnderParent,
-        ),
+        groups: currentGroups,
         projectOrder,
         threads: currentThreads,
         connectedEnvironmentIds: [environmentId],
@@ -217,9 +211,9 @@ describe("project overview", () => {
 
     const moved = reorderProjects(
       parsePersistedState({ projectOrder: appended }),
-      appended,
-      [gammaId],
-      [alphaId],
+      newProject.groups,
+      2,
+      0,
     );
     expect(labels(show(moved.projectOrder, active))).toEqual(["gamma", "alpha", "beta"]);
     const removed = show(moved.projectOrder, active.slice(0, 2), [alpha, beta]);

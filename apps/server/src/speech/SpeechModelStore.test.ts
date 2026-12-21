@@ -13,6 +13,7 @@ import * as Stream from "effect/Stream";
 import { HttpClient, HttpClientError, HttpClientRequest, HttpClientResponse } from "effect/http";
 
 import * as ServerConfig from "../config.ts";
+import { getSpeechModel } from "./model.ts";
 import * as SpeechModelStore from "./SpeechModelStore.ts";
 
 const bytes = Uint8Array.from({ length: 64 }, (_, index) => (index * 7) % 256);
@@ -132,6 +133,22 @@ it.effect("resumes an interrupted transfer, replaces a corrupt same-size file, a
   }).pipe(Effect.provide(dependencies)),
 );
 
+it.effect("fetches a file from its own URL and keeps a repository subfolder out of the store", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    h.bodies.current = () => Stream.succeed(bytes);
+    const archive = {
+      ...h.model,
+      filename: "runtime/library.tar.gz",
+      url: "https://example.test/library.tar.gz",
+    };
+    const installed = yield* h.store.download(archive);
+    expect(h.requests.map((request) => request.url)).toEqual([archive.url]);
+    expect(installed).toBe(`${h.directory}/library.tar.gz`);
+    expect(yield* h.store.installedPath(archive)).toBe(installed);
+  }).pipe(Effect.provide(dependencies)),
+);
+
 it.effect("rejects a same-size download whose SHA-256 differs from the catalog", () =>
   Effect.gen(function* () {
     const h = yield* harness;
@@ -188,11 +205,25 @@ it.effect("links a verified model file from another folder and never deletes it"
     const existing = path.join(nested, "renamed-by-the-other-app.gguf");
     yield* h.fs.writeFile(impostor, new Uint8Array(bytes.length));
     yield* h.fs.writeFile(existing, bytes);
+    // A second file from the same repository, such as a voice beside its model.
+    const voiceBytes = bytes.subarray(0, 32);
+    const voice = {
+      ...h.model,
+      filename: "voice.safetensors",
+      size: voiceBytes.length,
+      sha256: Hex.encode(
+        yield* (yield* Digest.Digest).digest(Digest.sha256, voiceBytes).pipe(Effect.orDie),
+      ),
+    };
+    yield* h.fs.writeFile(path.join(nested, "voice.safetensors"), voiceBytes);
 
     expect(yield* h.store.link([h.model], impostor)).toEqual([]);
     expect(yield* h.store.linkedFrom(h.model)).toBeUndefined();
 
-    expect(yield* h.store.link([h.model], spaced)).toEqual([h.model.id]);
+    expect(new Set(yield* h.store.link([h.model, voice], spaced))).toEqual(
+      new Set([h.model, voice]),
+    );
+    expect(yield* h.store.installedPath(voice)).toBeDefined();
     expect(yield* h.store.linkedFrom(h.model)).toBe(existing);
     expect(yield* h.store.installedPath(h.model)).toBe(h.stale);
     expect(h.requests).toHaveLength(0);
@@ -210,5 +241,41 @@ it.effect("links a verified model file from another folder and never deletes it"
     expect(yield* h.fs.exists(partial)).toBe(false);
     expect(yield* h.fs.exists(unrelated)).toBe(true);
     expect([...(yield* h.fs.readFile(existing))]).toEqual([...bytes]);
+  }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect(
+  "keeps a Whisper Large v3 Turbo file installed from the previous catalog revision ready",
+  () =>
+    Effect.gen(function* () {
+      const h = yield* harness;
+      const whisper = getSpeechModel("handy-computer/whisper-large-v3-turbo-gguf");
+      expect(whisper).toBeDefined();
+      if (!whisper) return;
+      // Revision 5eaf945c shipped this file at 886381760 bytes before the catalog moved to a newer one.
+      const installed = `${h.directory}/${whisper.filename}`;
+      const file = yield* h.fs.open(installed, { flag: "w" });
+      yield* file.truncate(886_381_760);
+      expect(yield* h.store.isReady(whisper)).toBe(true);
+    }).pipe(Effect.scoped, Effect.provide(dependencies)),
+);
+
+it.effect("verifies a file an earlier catalog shipped against that file's own digest", () =>
+  Effect.gen(function* () {
+    const h = yield* harness;
+    const updated = {
+      ...h.model,
+      size: bytes.length + 1,
+      sha256: "0".repeat(64),
+      superseded: [{ size: h.model.size, sha256: h.model.sha256 }],
+    };
+    expect(yield* h.store.installedPath(updated)).toBeUndefined();
+
+    yield* h.fs.writeFile(h.stale, bytes);
+    // The store remembers a failed digest by size, mtime and inode; a rewrite in the same millisecond keeps all three.
+    yield* h.fs.utimes(h.stale, 0, 0);
+    expect(yield* h.store.installedPath(updated)).toBe(h.stale);
+    expect(yield* h.store.download(updated)).toBe(h.stale);
+    expect(h.requests).toEqual([]);
   }).pipe(Effect.scoped, Effect.provide(dependencies)),
 );

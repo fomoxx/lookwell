@@ -1,14 +1,19 @@
 import { useAtomValue } from "@effect/atom-react";
 import { parseScopedThreadKey, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { parseThreadKey, threadKey } from "@t3tools/client-runtime/state/entities";
-import { visibilityParentKey } from "@t3tools/client-runtime/state/threads";
+import {
+  threadErrorText,
+  type ThreadSyncError,
+  visibilityParentKey,
+} from "@t3tools/client-runtime/state/threads";
 import type { ScopedThreadRef } from "@t3tools/contracts";
 import * as Option from "effect/Option";
 import { Link, Navigate, useNavigate, useRouter, useRouterState } from "@tanstack/react-router";
-import { T } from "gt-react";
+import { T, useMessages } from "gt-react";
 import { useEffect, useState } from "react";
 
 import ChatView from "./ChatView";
+import { PoppedOutThreadState } from "./ThreadPopoutHost";
 import { BackgroundThreadContext, HiddenThreadContext } from "./chat/backgroundThread";
 import { Button } from "./ui/button";
 import { Empty, EmptyContent, EmptyDescription, EmptyHeader, EmptyTitle } from "./ui/empty";
@@ -18,8 +23,8 @@ import { forgetOverviewThread, useRememberOverviewThread } from "./projectOvervi
 import { useSidebarOverview } from "../hooks/useSidebarOverview";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { useSidebarPendingFileDropStore } from "../sidebarPendingFileDropStore";
+import { useThreadPopout } from "../threadPopoutStore";
 import {
-  useEnvironmentThreadRefs,
   useAnyEnvironmentHiding,
   useHiddenThreadKeys,
   useQuietThreadShell,
@@ -33,6 +38,7 @@ import {
   isThreadHiddenByTagFilter,
   isThreadRouteSnapshotAuthoritative,
   resolveThreadRouteRenderState,
+  type ThreadRouteRenderState,
   type ThreadRouteTarget,
 } from "../threadRoutes";
 
@@ -52,6 +58,29 @@ export function useOpenThreadFamily(threadRef: ScopedThreadRef | null, missing: 
     if (ref === null) return;
     return threadFamilies.mount(appAtomRegistry, ref.environmentId, ref.threadId);
   }, [mountedKey]);
+}
+
+/**
+ * The load error of an unloaded thread, or null. Each retry clears the error while it runs, so
+ * the failure stays until a retry succeeds or the thread changes.
+ */
+export function useThreadLoadFailure(
+  threadRef: ScopedThreadRef | null,
+  renderState: ThreadRouteRenderState,
+  error: Option.Option<ThreadSyncError>,
+): ThreadSyncError | null {
+  const key = threadRef === null ? null : scopedThreadKey(threadRef);
+  const [last, setLast] = useState<{ key: string; error: ThreadSyncError } | null>(null);
+  const next =
+    renderState === "failed" && key !== null && Option.isSome(error)
+      ? last?.key === key && last.error.message === error.value.message
+        ? last
+        : { key, error: error.value }
+      : renderState === "loading" && last?.key === key
+        ? last
+        : null;
+  if (next !== last) setLast(next);
+  return next?.error ?? null;
 }
 
 /**
@@ -80,8 +109,9 @@ export function ThreadRouteView({
   );
   const serverThreadRef = target.kind === "server" ? target.threadRef : null;
   const serverThreadShell = useQuietThreadShell(serverThreadRef);
+  // One view per thread: its own window has the chat, so this one offers the way back.
+  const poppedOut = useThreadPopout(serverThreadRef) !== undefined;
   const shellStatus = useEnvironmentShellStatus(serverThreadRef?.environmentId ?? null);
-  const environmentThreadRefs = useEnvironmentThreadRefs(serverThreadRef?.environmentId ?? null);
   const environmentUnreachable = useAtomValue(
     environmentUnreachableAtom(serverThreadRef?.environmentId ?? null),
   );
@@ -109,9 +139,6 @@ export function ThreadRouteView({
   if (nextHandoffKey !== handoffKey) {
     setHandoffKey(nextHandoffKey);
   }
-  const environmentHasDraftThreads = useComposerDraftStore((store) =>
-    serverThreadRef ? store.hasDraftThreadsInEnvironment(serverThreadRef.environmentId) : false,
-  );
   // Until the shell lists the thread, its own load (HTTP, then the socket)
   // decides whether it exists. Read only then: once listed, ChatView keeps
   // this stream open and its updates need not re-render the route.
@@ -155,10 +182,16 @@ export function ThreadRouteView({
     draftThreadExists: draftThread !== null,
     environmentUnreachable,
   });
-  const environmentHasAnyThreads = environmentThreadRefs.length > 0 || environmentHasDraftThreads;
+  const loadFailure = useThreadLoadFailure(
+    unlistedThreadRef,
+    renderState,
+    unlistedThreadDetail.error,
+  );
   const showServerThread =
     !hiddenByTagFilter &&
     !offShellBlocked &&
+    loadFailure === null &&
+    !poppedOut &&
     (renderState === "ready" || (renderState === "loading" && serverThreadShell !== null));
   useRememberOverviewThread(showServerThread && !background ? serverThreadRef : null);
 
@@ -177,13 +210,13 @@ export function ThreadRouteView({
 
     const { clearPendingFileDropsForThread } = useSidebarPendingFileDropStore.getState();
     clearPendingFileDropsForThread(serverThreadRef);
-    if (environmentHasAnyThreads && !background && !rejectedByFilter && !navigating) {
+    // A navigation under way, such as archive opening the project's draft, is not replaced.
+    if (!background && !rejectedByFilter && !navigating) {
       void navigate({ to: "/", replace: true });
     }
   }, [
     background,
     bootstrapComplete,
-    environmentHasAnyThreads,
     navigate,
     navigating,
     rejectedByFilter,
@@ -250,6 +283,13 @@ export function ThreadRouteView({
     view = <UnreachableEnvironmentState />;
   } else if (rejectedByFilter) {
     redirect = <Navigate to="/" replace />;
+  } else if (loadFailure !== null) {
+    view = <ThreadLoadFailedState error={loadFailure} />;
+  } else if (offShellBlocked) {
+    // Before the shell bootstraps, a listed visible thread can still look off-shell.
+    if (bootstrapComplete && unlistedThread !== null) redirect = <Navigate to="/" replace />;
+  } else if (poppedOut) {
+    view = <PoppedOutThreadState threadRef={target.threadRef} />;
   } else if (showServerThread) {
     view = (
       <ChatView
@@ -273,6 +313,20 @@ export function ThreadRouteView({
       </BackgroundThreadContext>
       {background ? null : redirect}
     </SidebarInset>
+  );
+}
+
+function ThreadLoadFailedState({ error }: { error: ThreadSyncError }) {
+  const messages = useMessages();
+  return (
+    <Empty className="flex-1">
+      <EmptyHeader>
+        <EmptyTitle>
+          <T>Could not load this thread</T>
+        </EmptyTitle>
+        <EmptyDescription>{threadErrorText(error, messages)}</EmptyDescription>
+      </EmptyHeader>
+    </Empty>
   );
 }
 

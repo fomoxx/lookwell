@@ -3,7 +3,7 @@ import { T, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 
 import { useClientSettings } from "../hooks/useSettings";
-import { requestCustomSnooze } from "./CustomSnoozeDialog";
+import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { pickSnoozePreset, resolveSnoozePresets } from "./Sidebar.snooze";
 import { Button } from "./ui/button";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";

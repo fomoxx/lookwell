@@ -75,7 +75,7 @@ vi.mock(import("./Sidebar"), async () => {
     default: () => (
       <>
         <SidebarContent />
-        <SidebarChromeFooter />
+        <SidebarChromeFooter isElectron={false} />
       </>
     ),
   };

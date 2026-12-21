@@ -12,7 +12,7 @@ import {
   subscribeLocalStorageKey,
   writeLocalStorageValue,
 } from "../hooks/useLocalStorage";
-import { getKeyboardLayoutMap } from "../keyboardLayout";
+import { getKeyboardLayoutMap } from "@t3tools/shared/keyboardLayout";
 import {
   formatShortcutLabel,
   keybindingWhenOverlaps,

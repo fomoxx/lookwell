@@ -97,14 +97,13 @@ function useBuildSidebarOverview() {
   }, [projectOrder, rememberedOrder, orderedGroups, visibleGroupKeys]);
 
   const moveProject = (draggedKey: string, targetKey: string) => {
-    const dragged = tabs.find(({ group }) => group.projectKey === draggedKey);
-    const target = tabs.find(({ group }) => group.projectKey === targetKey);
-    if (!dragged || !target || dragged === target) return;
-    const state = useUiStateStore.getState();
-    state.reorderProjects(
-      rememberOverviewProjectOrder(state.projectOrder, orderedGroups, visibleGroupKeys),
-      dragged.group.memberProjects.map((member) => member.physicalProjectKey),
-      target.group.memberProjects.map((member) => member.physicalProjectKey),
+    const from = tabs.findIndex(({ group }) => group.projectKey === draggedKey);
+    const to = tabs.findIndex(({ group }) => group.projectKey === targetKey);
+    if (from === -1 || to === -1 || from === to) return;
+    useUiStateStore.getState().reorderProjects(
+      tabs.map(({ group }) => group),
+      from,
+      to,
     );
   };
   const selectedProjectKeys = resolveSidebarProjectScopeKeys({

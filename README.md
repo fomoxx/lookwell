@@ -31,7 +31,7 @@ Lookwell gives me one place to see what needs my attention. I open a thread, ans
 - **Revisit later.** Snooze waiting threads from Overview or chat using presets or a custom time. Reschedule or wake them inline, collapse deck sections to reduce noise, and undo reschedules back to their prior wake time.
 - **Activity and usage.** Compare thread activity with token usage on one dual-axis smooth curve over 24 hours, 7 days or 30 days. Completion and failure counts use the latest run of each loaded thread, including settled threads.
 - **Machine load.** Select a machine to filter Overview by host. Running threads are flagged after 15 minutes of silence.
-- **Remaining quota at a glance.** The status bar shows each provider's weekly limit next to live CPU and RAM per machine.
+- **Remaining quota at a glance.** The status bar shows each provider's weekly limit and reset countdown next to live CPU and RAM per machine.
 - **Floating Overview launcher.** Drag the cat to a convenient spot. It remembers its position on each device, hides while Overview is open, and lets you pause its idle and gaze animations from the Overview header (respecting reduced motion).
 
 <picture>

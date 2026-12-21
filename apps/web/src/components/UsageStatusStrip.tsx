@@ -16,6 +16,21 @@ import { PROVIDER_PRESENTATION } from "./usage/usageProviders";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
 const LOW_REMAINING_PERCENT = 20;
+const MINUTE_MS = 60_000;
+const HOUR_MS = 60 * MINUTE_MS;
+const DAY_MS = 24 * HOUR_MS;
+
+function formatCompactReset(window: LimitPool["windows"][number], now: number): string | null {
+  const nextReset = window.resets.find((reset) => reset.at > now);
+  if (!nextReset) return null;
+  const remaining = nextReset.at - now;
+  const days = Math.floor(remaining / DAY_MS);
+  const hours = Math.floor((remaining % DAY_MS) / HOUR_MS);
+  const minutes = Math.floor((remaining % HOUR_MS) / MINUTE_MS);
+  if (days > 0) return `${days}d${hours}h`;
+  if (hours > 0) return `${hours}h${minutes}m`;
+  return `${Math.max(1, minutes)}m`;
+}
 
 function poolPresentation(driver: LimitPool["driver"]) {
   return Object.values(PROVIDER_PRESENTATION).find((entry) => entry.driverKind === driver);
@@ -29,10 +44,15 @@ function tightest(windows: readonly LimitPool["windows"][number][]) {
   return found;
 }
 
-/** The strip shows the weekly limit (the tightest one when a provider has several), else the tightest window. */
+/** The strip shows the weekly limit (Gemini's for Antigravity, else the tightest weekly), or the tightest window. */
 function shownUsageWindow(pool: LimitPool) {
   const windows = displayLimitWindows(pool);
-  return tightest(windows.filter((window) => window.kind === "weekly")) ?? tightest(windows);
+  const weekly = windows.filter((window) => window.kind === "weekly");
+  if (pool.driver === "antigravity") {
+    const geminiWeekly = tightest(weekly.filter((window) => window.id.startsWith("gemini-")));
+    if (geminiWeekly) return geminiWeekly;
+  }
+  return tightest(weekly) ?? tightest(windows);
 }
 
 function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
@@ -44,6 +64,7 @@ function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
   const name = presentation?.label ?? pool.driver;
   const remaining = Math.round(shown.remainingPercent);
   const low = remaining <= LOW_REMAINING_PERCENT;
+  const resetCompact = formatCompactReset(shown, now);
   const windows = displayLimitWindows(pool);
   return (
     <SharedTooltipTrigger
@@ -80,7 +101,7 @@ function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
       <span aria-hidden className="whitespace-nowrap">
         {name}
       </span>
-      <span aria-hidden className="h-1 w-8 shrink-0 overflow-hidden rounded-full bg-muted">
+      <span aria-hidden className="h-1 w-8 shrink-0 overflow-hidden rounded-full bg-foreground/10">
         <span
           className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-foreground/45")}
           style={{ width: `${Math.max(0, Math.min(100, shown.remainingPercent))}%` }}
@@ -95,6 +116,11 @@ function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
       >
         {remaining}%
       </span>
+      {resetCompact ? (
+        <span aria-hidden className="text-muted-foreground/75 tabular-nums">
+          {resetCompact}
+        </span>
+      ) : null}
     </SharedTooltipTrigger>
   );
 }

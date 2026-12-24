@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- these mocks predate the rule; the upstream allowlist does not know this fork's test files
 import { createMemoryHistory } from "@tanstack/react-router";
 import {
   deriveLogicalProjectKeyFromSettings,
@@ -420,7 +421,7 @@ it("restores the launch draft, reveals the project chooser on demand and sends a
     .toHaveAttribute("aria-pressed", "true");
   await userEvent.click(other.getByRole("button", { name: "Change project" }));
   const chooser = other.getByRole("group", { name: "Project", exact: true });
-  await expect.element(chooser.getByRole("button").first()).toHaveTextContent("other");
+  await expect.element(chooser.getByRole("button").first()).toHaveAccessibleName("other");
   await expect
     .element(chooser.getByRole("button", { name: "other", exact: true }))
     .toHaveAttribute("aria-pressed", "true");

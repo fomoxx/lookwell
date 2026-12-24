@@ -15,8 +15,7 @@ import { findLastVisitedThread, findRecentOverviewThread } from "./ProjectOvervi
 export const OVERVIEW_RECENT_THREADS_STORAGE_KEY = "t3code:overview-recent-threads:v1";
 const MAX_RECENT_THREADS = 10;
 const RecentThreads = Schema.Array(ScopedThreadRef);
-const scrollPositions = new WeakMap<AnyRouter, number>();
-const scrollScopes = new WeakMap<AnyRouter, string>();
+const scrollPositions = new WeakMap<AnyRouter, Map<string, number>>();
 const unsavedThreads = new WeakMap<AnyRouter, readonly ScopedThreadRef[]>();
 
 function readRecentThreads(router: AnyRouter) {
@@ -90,8 +89,13 @@ function readOverviewReturnThread(router: AnyRouter) {
   );
 }
 
+/** Overview and Queue: the pages that show every thread instead of one. */
+export function isDeckPage(pathname: string) {
+  return pathname === "/" || /^\/overview\/?$/.test(pathname);
+}
+
 let overviewLauncher: HTMLElement | null = null;
-let overviewSurface: HTMLElement | null = null;
+let queueSurface: HTMLElement | null = null;
 let pendingOpenMotionAt = 0;
 const OPEN_MOTION_WINDOW_MS = 1500;
 
@@ -108,7 +112,7 @@ const OPEN_MOTION = { duration: 260, easing: "cubic-bezier(0.32, 0.72, 0, 1)" };
 const CLOSE_MOTION = { duration: 180, easing: "cubic-bezier(0.4, 0, 1, 1)" };
 
 /** Frames that grow the surface out of the floating launcher, or null when motion is off. */
-function overviewMotionFrames(surface: HTMLElement): Keyframe[] | null {
+function queueMotionFrames(surface: HTMLElement): Keyframe[] | null {
   if (!overviewLauncher || matchMedia("(prefers-reduced-motion: reduce)").matches) return null;
   const from = overviewLauncher.getBoundingClientRect();
   const box = surface.getBoundingClientRect();
@@ -120,20 +124,21 @@ function overviewMotionFrames(surface: HTMLElement): Keyframe[] | null {
   ];
 }
 
-export function registerOverviewSurface(element: HTMLElement | null) {
+export function registerQueueSurface(element: HTMLElement | null) {
   if (!element) return;
-  overviewSurface = element;
+  queueSurface = element;
   if (Date.now() - pendingOpenMotionAt < OPEN_MOTION_WINDOW_MS) {
     pendingOpenMotionAt = 0;
-    const frames = overviewMotionFrames(element);
+    const frames = queueMotionFrames(element);
     if (frames) element.animate(frames, OPEN_MOTION);
   }
   return () => {
-    if (overviewSurface === element) overviewSurface = null;
+    if (queueSurface === element) queueSurface = null;
   };
 }
 
-export async function toggleOverview(router: AnyRouter) {
+/** Trades places between Queue and the thread the user came from. */
+export async function toggleQueue(router: AnyRouter) {
   if (router.state.location.pathname !== "/") {
     pendingOpenMotionAt = overviewLauncher ? Date.now() : 0;
     await router.navigate({ to: "/" });
@@ -141,8 +146,8 @@ export async function toggleOverview(router: AnyRouter) {
   }
   const target = readOverviewReturnThread(router);
   if (!target) return;
-  const surface = overviewSurface;
-  const frames = surface ? overviewMotionFrames(surface) : null;
+  const surface = queueSurface;
+  const frames = surface ? queueMotionFrames(surface) : null;
   const closing =
     surface && frames
       ? surface.animate(frames.toReversed(), { ...CLOSE_MOTION, fill: "forwards" })
@@ -152,16 +157,15 @@ export async function toggleOverview(router: AnyRouter) {
     to: "/$environmentId/$threadId",
     params: buildThreadRouteParams(target),
   });
-  // A redirect back to Overview keeps the surface mounted; uncover it.
+  // A redirect back to Queue keeps the surface mounted; uncover it.
   if (surface?.isConnected) closing?.cancel();
 }
 
-export function readOverviewScroll(router: AnyRouter, scopeKey?: string) {
-  if (scopeKey !== undefined && scrollScopes.get(router) !== scopeKey) return 0;
-  return scrollPositions.get(router) ?? 0;
+export function readDeckScroll(router: AnyRouter, key: string) {
+  return scrollPositions.get(router)?.get(key) ?? 0;
 }
 
-export function rememberOverviewScroll(router: AnyRouter, scrollTop: number, scopeKey?: string) {
-  scrollPositions.set(router, scrollTop);
-  if (scopeKey !== undefined) scrollScopes.set(router, scopeKey);
+export function rememberDeckScroll(router: AnyRouter, key: string, scrollTop: number) {
+  const positions = scrollPositions.get(router) ?? new Map<string, number>();
+  scrollPositions.set(router, positions.set(key, scrollTop));
 }

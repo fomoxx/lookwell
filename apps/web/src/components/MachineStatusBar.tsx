@@ -10,7 +10,12 @@ import { useSidebarOverview } from "../hooks/useSidebarOverview";
 import { cn } from "../lib/utils";
 import { openQuickLaunch } from "../quickLaunchBus";
 import { UsageStatusStrip } from "./UsageStatusStrip";
-import { useConnectedEnvironmentIds, useEnvironmentIdentities } from "../state/environments";
+import {
+  useConnectedEnvironmentIds,
+  useEnvironmentIdentities,
+  useEnvironmentMachines,
+} from "../state/environments";
+import { overviewShortcutLabelAtom } from "../state/overviewKeybindings";
 import { machineHeartbeatAtom, machineResourceReadingsAtom } from "../state/machineStatus";
 import {
   displayedMachineSample,
@@ -19,13 +24,17 @@ import {
   recordMachineHeartbeat,
   recordMachineResourceRead,
 } from "../state/machineStatus.logic";
+import { DeckStatusGlyph } from "./deck/statusLanguage";
+import { useDeckNow } from "./deck/useDeckNow";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
 import { MachineDashboard } from "./MachineDashboard";
+import { MachinePercentage, MachineTrend, OfflineMachineLabel } from "./MachineStatusMetrics";
 import {
-  MachineDot,
-  MachinePercentage,
-  MachineTrend,
-  OfflineMachineLabel,
-} from "./MachineStatusMetrics";
+  OVERVIEW_QUIET_AFTER_MS,
+  overviewElapsedMs,
+  overviewLastSignal,
+} from "./ProjectOverview.logic";
+import { isDeckPage, toggleQueue } from "./projectOverviewNavigation";
 import { Popover, PopoverPopup, PopoverTrigger } from "./ui/popover";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSidebar } from "./ui/sidebar";
@@ -76,35 +85,117 @@ function MachineStatusSegment({
   const latest = displayedMachineSample(readings, connected);
   const cpu = latest?.cpu ?? null;
   const memory = latest?.memory ?? null;
+  const kind = useEnvironmentMachines().get(environmentId) ?? "server";
   return (
-    <span className="flex shrink-0 items-center gap-2 px-3">
-      <MachineDot connected={connected} />
+    <span className="flex min-w-0 items-center gap-1.5 px-2.5">
+      <span className="relative flex shrink-0">
+        <EnvironmentMachineIcon
+          kind={kind}
+          aria-hidden
+          className={cn("size-3.5", !connected && "opacity-50")}
+        />
+        <span
+          aria-hidden
+          className={cn(
+            "absolute -end-0.5 -bottom-0.5 size-1.5 rounded-full ring-1 ring-sidebar",
+            connected ? "bg-success" : "bg-muted-foreground/60",
+          )}
+        />
+      </span>
       <SharedTooltipTrigger
         label={label}
         render={
-          <span className="max-w-[12ch] truncate font-semibold text-foreground">{label}</span>
+          <span className="min-w-[3ch] max-w-[14ch] truncate font-medium text-foreground">
+            {label}
+          </span>
         }
       />
       {connected ? (
         <>
-          <MachineTrend
-            samples={readings.samples}
-            metric="cpu"
-            compact
-            warning={isMachineUsageHigh(cpu)}
-          />
-          <MachinePercentage value={cpu} />
-          <span aria-hidden className="-mx-1">
-            ·
+          <span className="hidden @min-[110rem]/status:flex">
+            <MachineTrend
+              samples={readings.samples}
+              metric="cpu"
+              compact
+              warning={isMachineUsageHigh(cpu)}
+            />
           </span>
+          <LevelBar value={cpu} />
+          <MachinePercentage value={cpu} />
+          <LevelBar value={memory} />
           <MachinePercentage value={memory} />
         </>
       ) : (
-        <span>
+        <span className="shrink-0">
           <OfflineMachineLabel environmentId={environmentId} compact />
         </span>
       )}
     </span>
+  );
+}
+
+/** A reading as a column of light, for a bar with no room to spell out what it measures. */
+function LevelBar({ value }: { value: number | null }) {
+  return (
+    <span
+      aria-hidden
+      className="relative h-3 w-1 shrink-0 overflow-hidden rounded-xs bg-foreground/12 not-first:ms-1"
+    >
+      {value === null ? null : (
+        <span
+          className={cn(
+            "absolute inset-x-0 bottom-0 transition-[height] duration-500 ease-out motion-reduce:transition-none",
+            isMachineUsageHigh(value) ? "bg-warning" : "bg-foreground/65",
+          )}
+          style={{ height: `${Math.max(8, value * 100)}%` }}
+        />
+      )}
+    </span>
+  );
+}
+
+/** Who needs the user and who is working, on every page; a click trades places with Queue. */
+function DeckSummarySegment() {
+  const gt = useGT();
+  const router = useRouter();
+  const now = useDeckNow();
+  const { threads, waitingCount } = useSidebarOverview();
+  const shortcut = useAtomValue(overviewShortcutLabelAtom);
+  const running = threads.filter((entry) => entry.category === "running");
+  const quiet = running.filter(
+    (entry) => overviewElapsedMs(overviewLastSignal(entry.thread), now) >= OVERVIEW_QUIET_AFTER_MS,
+  ).length;
+  const tallies = [
+    { status: "input" as const, count: waitingCount, label: gt`Waiting for you` },
+    { status: "running" as const, count: running.length, label: gt`In progress` },
+    ...(quiet > 0 ? [{ status: "quiet" as const, count: quiet, label: gt`Gone quiet` }] : []),
+  ];
+  return (
+    <SharedTooltipTrigger
+      label={shortcut ? gt`Toggle Queue (${{ shortcut }})` : gt`Toggle Queue`}
+      render={
+        <button
+          type="button"
+          aria-label={tallies.map(({ label, count }) => `${label} ${count}`).join(" · ")}
+          onClick={() => void toggleQueue(router)}
+          className="flex h-full shrink-0 cursor-pointer items-center gap-2.5 border-e border-border px-3 text-2xs outline-none [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
+        />
+      }
+    >
+      {tallies.map(({ status, count }) => (
+        <span
+          key={status}
+          aria-hidden
+          className={cn(
+            "inline-flex items-center gap-1 font-semibold text-foreground tabular-nums",
+            count === 0 && "opacity-45",
+          )}
+        >
+          <DeckStatusGlyph status={status} className="size-3" />
+          {count}
+        </span>
+      ))}
+    </SharedTooltipTrigger>
   );
 }
 
@@ -117,14 +208,14 @@ function MachineStatusFooter({
 }) {
   const gt = useGT();
   const router = useRouter();
-  const onOverview = useLocation({ select: (location) => location.pathname === "/" });
+  const onDeck = useLocation({ select: (location) => isDeckPage(location.pathname) });
   const overview = useSidebarOverview();
   const [openEnvironmentId, setOpenEnvironmentId] = useState<EnvironmentId | null>(null);
   const [footerElement, setFooterElement] = useState<HTMLElement | null>(null);
 
   const handleFilterMachine = (environmentId: EnvironmentId) => {
     setOpenEnvironmentId(null);
-    if (onOverview && overview.selectedMachineId === environmentId) {
+    if (onDeck && overview.selectedMachineId === environmentId) {
       overview.selectMachine(null);
       return;
     }
@@ -148,13 +239,15 @@ function MachineStatusFooter({
     <footer
       ref={setFooterElement}
       data-machine-status-bar=""
-      className="fixed inset-x-0 bottom-0 z-20 flex h-(--app-status-bar-height) items-stretch justify-end overflow-x-auto border-t border-border bg-sidebar text-muted-foreground [scrollbar-width:none]"
+      className="@container/status fixed inset-x-0 bottom-0 z-20 flex h-(--app-status-bar-height) items-stretch overflow-x-auto border-t border-border bg-sidebar text-muted-foreground [scrollbar-width:none]"
     >
+      <DeckSummarySegment />
       <UsageStatusStrip />
-      <div className="flex h-full w-max shrink-0 divide-x divide-border">
+      {/* Pushed to the end while there is room; past that the names give way, then the bar scrolls. */}
+      <div className="ms-auto flex h-full min-w-0 shrink divide-x divide-border border-s border-border">
         {environments.map(({ environmentId, label }) => {
           const open = openEnvironmentId === environmentId;
-          const active = onOverview && overview.selectedMachineId === environmentId;
+          const active = onDeck && overview.selectedMachineId === environmentId;
           return (
             <Popover
               key={environmentId}
@@ -168,7 +261,7 @@ function MachineStatusFooter({
                     aria-label={gt`Machine status: ${{ machine: label }}`}
                     aria-pressed={active}
                     className={cn(
-                      "flex h-full shrink-0 cursor-pointer items-center text-2xs [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
+                      "flex h-full min-w-34 shrink cursor-pointer items-center text-2xs [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring focus-visible:outline-none",
                       active && "bg-sidebar-row-active text-foreground",
                     )}
                   />
@@ -194,7 +287,7 @@ function MachineStatusFooter({
                   open={open}
                   focusedEnvironmentId={environmentId}
                   selectedMachineId={overview.selectedMachineId}
-                  onOverview={onOverview}
+                  onDeck={onDeck}
                   onFilterMachine={handleFilterMachine}
                   onNewThreadOnMachine={handleNewThreadOnMachine}
                 />

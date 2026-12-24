@@ -1702,7 +1702,7 @@ export function KeybindingsSettingsPanel() {
   const whenVariables = buildWhenVariableOptions();
   const { commandOptions, allRows } = useKeybindingCatalog();
   const overviewBinding = useAtomValue(overviewKeybindingAtom);
-  const overviewLabel = gt`Toggle Overview`;
+  const overviewLabel = gt`Toggle Queue`;
   const showOverviewBinding = matchesSearchQuery(
     `${OVERVIEW_COMMAND} ${overviewLabel} ${overviewBinding.shortcut ? `${shortcutToKeybindingInput(overviewBinding.shortcut)} ${formatShortcutLabel(overviewBinding.shortcut)}` : ""}`,
     query,

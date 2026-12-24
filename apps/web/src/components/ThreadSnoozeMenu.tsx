@@ -6,6 +6,7 @@ import { useClientSettings } from "../hooks/useSettings";
 import { requestCustomSnooze } from "./customSnoozeDialogStore";
 import { pickSnoozePreset, resolveSnoozePresets } from "./Sidebar.snooze";
 import { Button } from "./ui/button";
+import { Kbd } from "./ui/kbd";
 import { Menu, MenuItem, MenuItemDetail, MenuPopup, MenuSeparator, MenuTrigger } from "./ui/menu";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
@@ -32,6 +33,11 @@ export function ThreadSnoozeMenu({
       resolveSnoozePresets(new Date(), timestampFormat, environmentId, messages)
     : [];
 
+  const pick = (id: string) => {
+    const picked = pickSnoozePreset(presets, id, timestampFormat, environmentId);
+    if (picked) onSnooze(picked.snoozedUntil);
+  };
+
   return (
     <Menu open={open} onOpenChange={setOpen}>
       <SharedTooltipTrigger
@@ -52,15 +58,31 @@ export function ThreadSnoozeMenu({
       >
         {children}
       </SharedTooltipTrigger>
-      <MenuPopup side="bottom" align="end">
-        {presets.map((preset) => (
+      <MenuPopup
+        side="bottom"
+        align="end"
+        // Captured before the menu's typeahead, which would jump to labels such as "1 hour".
+        onKeyDownCapture={(event) => {
+          if (event.metaKey || event.ctrlKey || event.altKey || !/^[1-9]$/.test(event.key)) return;
+          const preset = presets[Number(event.key) - 1];
+          if (!preset) return;
+          event.preventDefault();
+          event.stopPropagation();
+          setOpen(false);
+          pick(preset.id);
+        }}
+      >
+        {presets.map((preset, index) => (
           <MenuItem
             key={preset.id}
-            onClick={() => {
-              const picked = pickSnoozePreset(presets, preset.id, timestampFormat, environmentId);
-              if (picked) onSnooze(picked.snoozedUntil);
-            }}
+            aria-keyshortcuts={index < 9 ? String(index + 1) : undefined}
+            onClick={() => pick(preset.id)}
           >
+            {index < 9 ? (
+              <Kbd aria-hidden className="pointer-coarse:hidden">
+                {index + 1}
+              </Kbd>
+            ) : null}
             {preset.label}
             <MenuItemDetail>{preset.whenLabel}</MenuItemDetail>
           </MenuItem>

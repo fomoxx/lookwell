@@ -9,9 +9,9 @@ import {
   type ScopedThreadRef,
 } from "@t3tools/contracts";
 import { useNavigate } from "@tanstack/react-router";
-import { T, useGT, useLocale, useMessages, plural, part } from "gt-react";
-import { ChevronDownIcon } from "lucide-react";
-import { useEffect, useEffectEvent, useRef, useState } from "react";
+import { T, useGT, useMessages, plural, part } from "gt-react";
+import { CheckIcon, ChevronDownIcon, TriangleAlertIcon } from "lucide-react";
+import { Fragment, useEffect, useEffectEvent, useRef, useState, type ReactNode } from "react";
 import { takeCommandPaletteOpener } from "../commandPaletteStore";
 import {
   composerDraftHasUserContent,
@@ -32,17 +32,22 @@ import {
 } from "../sidebarProjectGrouping";
 import { readThreadShells, useQuietThreadShells, useProjects } from "../state/entities";
 import {
+  useEnvironmentMachines,
   useEnvironments,
   usePrimaryEnvironmentId,
   type EnvironmentPresentation,
 } from "../state/environments";
 import { machineResourceReadingsAtom } from "../state/machineStatus";
-import { displayedMachineSample, isMachineUsageHigh } from "../state/machineStatus.logic";
+import { displayedMachineSample } from "../state/machineStatus.logic";
 import { useEnvironmentsWithScope } from "../state/session";
 import { buildThreadRouteParams } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
 import ChatView from "./ChatView";
-import { MachineDot } from "./MachineStatusMetrics";
+import { LedMeter } from "./deck/LedMeter";
+import { DeckStatusGlyph } from "./deck/statusLanguage";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { MachinePercentage } from "./MachineStatusMetrics";
+import { ProjectFavicon, type ProjectFaviconProject } from "./ProjectFavicon";
 import {
   activeQuickLaunchProjectKeys,
   countQuickLaunchRootConflicts,
@@ -80,7 +85,10 @@ function focusComposerIfPopupFocused(element: HTMLElement) {
   return true;
 }
 
-function MachineChipMetrics({
+const CHOICE_CLASS =
+  "relative flex min-w-0 max-w-full cursor-pointer items-center rounded-lg border border-border bg-card/40 text-xs text-muted-foreground outline-none transition-colors duration-100 hover:border-foreground/25 hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring disabled:cursor-default disabled:opacity-50 disabled:hover:border-border aria-pressed:border-foreground/70 aria-pressed:bg-foreground/8 aria-pressed:text-foreground pointer-coarse:min-h-11";
+
+function MachineMetrics({
   environmentId,
   runningCount,
 }: {
@@ -88,7 +96,6 @@ function MachineChipMetrics({
   runningCount: number;
 }) {
   const gt = useGT();
-  const locale = useLocale();
   const query = useHostResources(environmentId, true);
   const readings = useAtomValue(machineResourceReadingsAtom(environmentId));
   const cached = displayedMachineSample(readings, true);
@@ -100,32 +107,32 @@ function MachineChipMetrics({
         ? Math.max(0, 1 - query.data.availableMemoryBytes / query.data.totalMemoryBytes)
         : null
       : (cached?.memory ?? null);
-  const highCpu = isMachineUsageHigh(cpu);
-  const highMemory = isMachineUsageHigh(memory);
-  const formatPercent = (value: number) =>
-    new Intl.NumberFormat(locale, { style: "percent" }).format(value);
-  if (cpu === null && memory === null && runningCount === 0) return null;
   return (
-    <span className="flex shrink-0 items-center gap-1 text-2xs text-muted-foreground tabular-nums">
-      {cpu !== null ? (
-        <span className={cn(highCpu && "font-medium text-warning-foreground")}>
-          {formatPercent(cpu)}
-        </span>
-      ) : null}
-      {cpu !== null && memory !== null ? <span aria-hidden>·</span> : null}
-      {memory !== null ? (
-        <span className={cn(highMemory && "font-medium text-warning-foreground")}>
-          {formatPercent(memory)}
-        </span>
-      ) : null}
+    <span className="grid grid-cols-[auto_minmax(2.5rem,1fr)_4ch] items-center gap-x-1.5 gap-y-1 text-2xs leading-none tabular-nums">
+      {(["cpu", "memory"] as const).map((metric) => {
+        const value = metric === "cpu" ? cpu : memory;
+        return (
+          <Fragment key={metric}>
+            <span className="text-muted-foreground">{metric === "cpu" ? gt`CPU` : gt`RAM`}</span>
+            <LedMeter value={value} />
+            <span className="text-end">
+              <MachinePercentage value={value} />
+            </span>
+          </Fragment>
+        );
+      })}
       {runningCount > 0 ? (
-        <span className="text-success-foreground">{gt`Running ${{ count: runningCount }}`}</span>
+        <span className="col-span-full inline-flex items-center gap-1 text-muted-foreground">
+          <DeckStatusGlyph status="running" className="size-2.5" />
+          {gt`Running ${{ count: runningCount }}`}
+        </span>
       ) : null}
     </span>
   );
 }
 
-function MachineChip({
+/** A machine as a small instrument, so the idle one is easy to pick. */
+function MachineChoice({
   machine,
   unavailable,
   runningCount,
@@ -141,29 +148,69 @@ function MachineChip({
   onSelect: () => void;
 }) {
   const gt = useGT();
+  const kind = useEnvironmentMachines().get(machine.environmentId) ?? "server";
   return (
-    <Button
-      variant={selected ? "secondary" : "outline"}
-      size="xs"
-      className="min-w-0 max-w-full"
+    <button
+      type="button"
       disabled={sending || unavailable !== null}
       aria-pressed={selected}
       onClick={onSelect}
+      className={cn(CHOICE_CLASS, "w-full flex-col items-stretch gap-2 px-2.5 py-2 text-start")}
     >
-      <MachineDot connected={unavailable !== "offline"} />
-      <span className="truncate">{machine.label}</span>
+      <span className="flex min-w-0 items-center gap-1.5">
+        <EnvironmentMachineIcon kind={kind} aria-hidden className="size-4 shrink-0" />
+        <span dir="auto" className="min-w-0 flex-1 truncate font-medium">
+          {machine.label}
+        </span>
+        {selected ? <CheckIcon aria-hidden className="size-3.5 shrink-0" /> : null}
+      </span>
       {unavailable === "offline" ? (
-        <span className="shrink-0 text-2xs text-muted-foreground">
+        <span className="text-2xs">
           <T>Offline</T>
         </span>
       ) : null}
-      {unavailable === "unavailable" ? (
-        <span className="shrink-0 text-2xs text-muted-foreground">{gt`Unavailable`}</span>
-      ) : null}
+      {unavailable === "unavailable" ? <span className="text-2xs">{gt`Unavailable`}</span> : null}
       {unavailable === null ? (
-        <MachineChipMetrics environmentId={machine.environmentId} runningCount={runningCount} />
+        <MachineMetrics environmentId={machine.environmentId} runningCount={runningCount} />
       ) : null}
-    </Button>
+    </button>
+  );
+}
+
+function ProjectChoice({
+  label,
+  project,
+  selected,
+  sending,
+  onSelect,
+}: {
+  label: string;
+  project?: ProjectFaviconProject | undefined;
+  selected: boolean;
+  sending: boolean;
+  onSelect: () => void;
+}) {
+  return (
+    <button
+      type="button"
+      aria-label={label}
+      aria-pressed={selected}
+      disabled={sending}
+      onClick={onSelect}
+      className={cn(CHOICE_CLASS, "h-7 gap-1.5 px-2.5 font-medium")}
+    >
+      {project ? <ProjectFavicon project={project} className="size-3.5" /> : null}
+      <span className="truncate">{label}</span>
+    </button>
+  );
+}
+
+function LaunchField({ label, children }: { label: string; children: ReactNode }) {
+  return (
+    <div className="flex min-w-0 flex-col gap-1.5">
+      <span className="text-2xs font-medium text-muted-foreground">{label}</span>
+      {children}
+    </div>
   );
 }
 
@@ -468,7 +515,7 @@ export function QuickLaunchHost() {
       }}
     >
       <DialogPortal>
-        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/20" />
+        <DialogPrimitive.Backdrop className="fixed inset-0 z-50 bg-black/30 transition-opacity duration-150 data-ending-style:opacity-0 data-starting-style:opacity-0 dark:bg-black/55" />
         <DialogViewport className="grid-rows-[minmax(0,1fr)] items-start">
           <DialogPrimitive.Popup
             ref={popup}
@@ -485,7 +532,7 @@ export function QuickLaunchHost() {
                 queueMicrotask(() => focusComposerIfPopupFocused(element));
               }
             }}
-            className="mt-10 flex max-h-[calc(100%-2.5rem)] w-full max-w-[45rem] flex-col gap-3 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none sm:mt-20 sm:max-h-[calc(100%-5rem)]"
+            className="mt-10 flex max-h-[calc(100%-2.5rem)] w-full max-w-[45rem] flex-col gap-3.5 overflow-y-auto overscroll-contain rounded-2xl border border-border bg-popover p-4 text-popover-foreground shadow-2xl outline-none transition-[opacity,scale] duration-150 ease-out [--background:var(--popover)] data-ending-style:scale-98 data-ending-style:opacity-0 data-starting-style:scale-98 data-starting-style:opacity-0 motion-reduce:transition-none sm:mt-20 sm:max-h-[calc(100%-5rem)]"
           >
             <div className="flex min-w-0 items-center gap-2">
               <DialogPrimitive.Title className="min-w-0 truncate text-base font-semibold">
@@ -536,11 +583,14 @@ export function QuickLaunchHost() {
               />
             ) : null}
             {scratch || shouldShowQuickLaunchMachines(projectMachines, environments.length) ? (
-              <div className="flex min-w-0 items-start gap-2">
-                <span className="shrink-0 pt-1 text-xs text-muted-foreground">{gt`Machine`}</span>
-                <div role="group" aria-label={gt`Machine`} className="flex min-w-0 flex-wrap gap-1">
+              <LaunchField label={gt`Machine`}>
+                <div
+                  role="group"
+                  aria-label={gt`Machine`}
+                  className="grid min-w-0 grid-cols-[repeat(auto-fill,minmax(9.5rem,1fr))] items-stretch gap-1.5"
+                >
                   {machines.map(({ machine, unavailable }) => (
-                    <MachineChip
+                    <MachineChoice
                       key={machine.environmentId}
                       machine={machine}
                       unavailable={unavailable}
@@ -553,7 +603,7 @@ export function QuickLaunchHost() {
                     />
                   ))}
                 </div>
-              </div>
+              </LaunchField>
             ) : null}
             {target?.project && draft?.envMode !== "worktree" ? (
               <QuickLaunchConflictWarning project={target.project} />
@@ -624,25 +674,23 @@ function QuickLaunchProjectPicker({
   const shown = new Set(projectChips.map((group) => group.projectKey));
   const other = namedProjects.filter((group) => !shown.has(group.projectKey));
   return (
-    <div className="flex min-w-0 items-start gap-2">
-      <span className="shrink-0 pt-1 text-xs text-muted-foreground">{gt`Project`}</span>
-      <div role="group" aria-label={gt`Project`} className="flex min-w-0 flex-wrap gap-1">
+    <LaunchField label={gt`Project`}>
+      <div role="group" aria-label={gt`Project`} className="flex min-w-0 flex-wrap gap-1.5">
         {projectChips.map((group) => (
-          <Button
+          <ProjectChoice
             key={group.projectKey}
-            variant={group.projectKey === projectKey ? "secondary" : "outline"}
-            size="xs"
-            className="min-w-0 max-w-full"
-            aria-pressed={group.projectKey === projectKey}
-            disabled={sending}
-            onClick={() => onSelect(group.projectKey)}
-          >
-            <span className="truncate">{group.displayName}</span>
-          </Button>
+            label={group.displayName}
+            project={group.memberProjects[0]}
+            selected={group.projectKey === projectKey}
+            sending={sending}
+            onSelect={() => onSelect(group.projectKey)}
+          />
         ))}
         {other.length > 0 ? (
           <Menu>
-            <MenuTrigger render={<Button size="xs" variant="outline" disabled={sending} />}>
+            <MenuTrigger
+              render={<Button size="compact" variant="ghost-muted" disabled={sending} />}
+            >
               <T>Other projects</T>
               <ChevronDownIcon aria-hidden="true" />
             </MenuTrigger>
@@ -655,17 +703,14 @@ function QuickLaunchProjectPicker({
             </MenuPopup>
           </Menu>
         ) : null}
-        <Button
-          variant={projectKey === null ? "secondary" : "outline"}
-          size="xs"
-          aria-pressed={projectKey === null}
-          disabled={sending}
-          onClick={() => onSelect(null)}
-        >
-          {gt`No project`}
-        </Button>
+        <ProjectChoice
+          label={gt`No project`}
+          selected={projectKey === null}
+          sending={sending}
+          onSelect={() => onSelect(null)}
+        />
       </div>
-    </div>
+    </LaunchField>
   );
 }
 
@@ -682,7 +727,12 @@ function QuickLaunchConflictWarning({
   return (
     <SharedTooltipTrigger
       label={warning}
-      render={<p className="truncate text-xs text-muted-foreground">{warning}</p>}
+      render={
+        <p className="flex min-w-0 items-center gap-1.5 text-xs text-warning-foreground">
+          <TriangleAlertIcon aria-hidden className="size-3.5 shrink-0" />
+          <span className="truncate">{warning}</span>
+        </p>
+      }
     />
   );
 }

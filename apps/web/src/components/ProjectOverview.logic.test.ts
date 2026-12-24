@@ -18,8 +18,8 @@ import {
   overviewActivity,
   overviewBreakdown,
   overviewWaitKind,
-  overviewWaitAge,
   overviewPageRows,
+  overviewRhythm,
   overviewRunningTimestamp,
   rememberOverviewProjectOrder,
 } from "./ProjectOverview.logic";
@@ -125,19 +125,20 @@ describe("project overview", () => {
       ]),
     );
     expect(result.threads.at(-1)).toMatchObject({ offline: true, waiting: true });
-    const rows = overviewPageRows(result);
+    const rows = overviewPageRows(result, {}, Date.parse(now));
     expect(rows.waiting.map(({ entry, project }) => [project, entry.key])).toEqual([
       ["beta", "remote:same"],
       ["alpha", "primary:pinned"],
       ["alpha", "primary:active"],
       ["gamma", "offline:same"],
     ]);
+    // The two that went quiet lead the one that was just heard from.
     expect(rows.running.map(({ entry, project }) => [project, entry.key])).toEqual([
-      ["beta", "remote:parent"],
       ["beta", "remote:worker"],
       ["alpha", "primary:running"],
+      ["beta", "remote:parent"],
     ]);
-    expect(overviewRunningTimestamp(rows.running[0]!.entry.thread)).toBe(
+    expect(overviewRunningTimestamp(rows.running[2]!.entry.thread)).toBe(
       "2026-11-01T11:42:00.000Z",
     );
     expect(rows.totalCount).toBe(9);
@@ -501,7 +502,7 @@ describe("overviewPageRows filtering and unread completion", () => {
       now,
     });
 
-    const allRows = overviewPageRows(overview);
+    const allRows = overviewPageRows(overview, {}, Date.parse(now));
     expect(allRows.waiting.map(({ entry }) => [entry.key, entry.category, entry.seen])).toEqual([
       ["primary:completed-unread", "review", false],
       ["primary:completed-read", "followup", true],
@@ -517,7 +518,7 @@ describe("overviewPageRows filtering and unread completion", () => {
     expect(allRows.running).toHaveLength(0);
     expect(allRows.totalCount).toBe(9);
 
-    const primaryOnly = overviewPageRows(overview, { environmentId: primary });
+    const primaryOnly = overviewPageRows(overview, { environmentId: primary }, Date.parse(now));
     expect(primaryOnly.waiting.map(({ entry }) => entry.key)).toEqual([
       "primary:completed-unread",
       "primary:completed-read",
@@ -525,7 +526,7 @@ describe("overviewPageRows filtering and unread completion", () => {
     ]);
     expect(primaryOnly.totalCount).toBe(6);
 
-    const remoteOnly = overviewPageRows(overview, { environmentId: remote });
+    const remoteOnly = overviewPageRows(overview, { environmentId: remote }, Date.parse(now));
     expect(remoteOnly.waiting.map(({ entry }) => entry.key)).toEqual([
       "remote:failed",
       "remote:seen-failed",
@@ -556,6 +557,15 @@ describe("overviewPageRows filtering and unread completion", () => {
     const hourly = overviewActivity({ ...input, period: 1 });
     expect(hourly.points).toHaveLength(24);
     expect(hourly.points.at(-1)?.completed).toBe(2);
+
+    // The rhythm counts the same finishes, on the weekday and hour they fell.
+    const rhythm = overviewRhythm({ ...input, days: 7 });
+    const finished = (row: (typeof rhythm)[number]) =>
+      row.hours.reduce((sum, hour) => sum + hour.finished, 0);
+    expect(rhythm).toHaveLength(7);
+    expect(rhythm.reduce((sum, row) => sum + finished(row), 0)).toBe(5);
+    const completedAt = new Date(settled.latestRun!.completedAt!);
+    expect(rhythm.at(-1)!.hours[completedAt.getHours()]!.finished).toBeGreaterThan(0);
     expect(allRows.waiting.map(({ entry }) => overviewWaitKind(entry))).toEqual([
       "review",
       "review",
@@ -563,14 +573,6 @@ describe("overviewPageRows filtering and unread completion", () => {
       "review",
       "error",
       "reply",
-    ]);
-    expect(allRows.waiting.map(({ entry }) => overviewWaitAge(entry, input.now))).toEqual([
-      "hour",
-      "hour",
-      "day",
-      "day",
-      "day",
-      "day",
     ]);
   });
 });

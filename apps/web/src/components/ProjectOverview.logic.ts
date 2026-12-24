@@ -66,6 +66,9 @@ function overviewCategory(input: {
     return { category: input.running ? "running" : "idle", seen: true };
   }
   switch (input.status) {
+    // Work only the user can finish outside the thread blocks the agent like a question does.
+    case "action":
+      return { category: "input", seen: false };
     case "input":
     case "approval":
     case "request":
@@ -198,7 +201,11 @@ export interface OverviewPageFilter {
   readonly environmentId?: EnvironmentId | null;
 }
 
-export function overviewPageRows(overview: ProjectOverviewData, filter: OverviewPageFilter = {}) {
+export function overviewPageRows(
+  overview: ProjectOverviewData,
+  filter: OverviewPageFilter,
+  now: number,
+) {
   const machineId = filter.environmentId ?? null;
   const projects = new Map<OverviewEntry, string>();
   for (const { group, threads } of overview.tabs) {
@@ -221,11 +228,18 @@ export function overviewPageRows(overview: ProjectOverviewData, filter: Overview
     (left, right) =>
       Date.parse(overviewWaitingSince(right.entry)) - Date.parse(overviewWaitingSince(left.entry)),
   );
-  running.sort(
-    (left, right) =>
-      Date.parse(overviewLastSignal(right.entry.thread)) -
-      Date.parse(overviewLastSignal(left.entry.thread)),
+  // Stalled agents lead, longest silence first: they are the ones that may need a hand.
+  const lastSignal = new Map(
+    running.map((row) => [row, Date.parse(overviewLastSignal(row.entry.thread))] as const),
   );
+  running.sort((left, right) => {
+    const leftAt = lastSignal.get(left)!;
+    const rightAt = lastSignal.get(right)!;
+    const leftQuiet = now - leftAt >= OVERVIEW_QUIET_AFTER_MS;
+    const rightQuiet = now - rightAt >= OVERVIEW_QUIET_AFTER_MS;
+    if (leftQuiet !== rightQuiet) return leftQuiet ? -1 : 1;
+    return leftQuiet ? leftAt - rightAt : rightAt - leftAt;
+  });
 
   later.sort((left, right) => Date.parse(left.until) - Date.parse(right.until));
   return { waiting, running, later, totalCount };
@@ -384,20 +398,6 @@ export function overviewLastSignal(thread: OverviewEntry["thread"]): string {
   return latest;
 }
 
-export function overviewDeckStats(rows: ReturnType<typeof overviewPageRows>, now: number) {
-  const elapsed = (iso: string | null) => overviewElapsedMs(iso, now);
-  const waits = rows.waiting.map(({ entry }) => elapsed(overviewWaitingSince(entry)));
-  const runs = rows.running.map(({ entry }) =>
-    elapsed(overviewRunningTimestamp(entry.thread) ?? overviewActivityTimestamp(entry.thread)),
-  );
-  return {
-    longestWaitMs: waits.length > 0 ? Math.max(...waits) : null,
-    averageWaitMs:
-      waits.length > 0 ? waits.reduce((sum, value) => sum + value, 0) / waits.length : null,
-    longestRunMs: runs.length > 0 ? Math.max(...runs) : null,
-  };
-}
-
 export function overviewElapsedMs(since: string | null, now: number): number {
   const at = since ? Date.parse(since) : Number.NaN;
   return Number.isFinite(at) ? Math.max(0, now - at) : 0;
@@ -421,13 +421,6 @@ export function overviewWaitKind(entry: OverviewEntry) {
       return "review";
   }
 }
-
-export function overviewWaitAge(entry: OverviewEntry, now: number) {
-  const minutes = overviewElapsedMs(overviewWaitingSince(entry), now) / 60_000;
-  return minutes < 15 ? "recent" : minutes < 60 ? "hour" : minutes < 1440 ? "day" : "older";
-}
-
-export type OverviewWaitFilter = ReturnType<typeof overviewWaitKind | typeof overviewWaitAge>;
 
 // Keep hourly charts on the same rolling window without requesting usage on every minute tick.
 export function overviewHourlyEnd(now: number) {
@@ -488,6 +481,48 @@ export function overviewActivity(input: {
     if (run.status === "completed") completed.push(thread);
   }
   return { points, completed };
+}
+
+/**
+ * When threads start and finish, by weekday and hour: one row per weekday, today's last. Each
+ * loaded thread counts at its creation and at the end of its latest run.
+ */
+export function overviewRhythm(input: {
+  readonly threads: readonly EnvironmentThreadShell[];
+  readonly delegatedUnderParent: ReadonlySet<string>;
+  readonly environmentId: EnvironmentId | null;
+  readonly now: number;
+  readonly days: number;
+}) {
+  const today = new Date(input.now);
+  const since = new Date(
+    today.getFullYear(),
+    today.getMonth(),
+    today.getDate() + 1 - input.days,
+  ).getTime();
+  const rows = Array.from({ length: 7 }, (_, index) => ({
+    /** A date on this weekday, for its label. */
+    day: new Date(today.getFullYear(), today.getMonth(), today.getDate() - 6 + index).getTime(),
+    hours: Array.from({ length: 24 }, () => ({ started: 0, finished: 0 })),
+  }));
+  const add = (iso: string | null | undefined, event: "started" | "finished") => {
+    const at = iso ? Date.parse(iso) : Number.NaN;
+    if (!(at >= since && at <= input.now + 60_000)) return;
+    const date = new Date(at);
+    const row = rows[(date.getDay() - today.getDay() + 13) % 7]!;
+    row.hours[date.getHours()]![event]++;
+  };
+  const listed = filterVisibleThreadListThreads(
+    input.threads.filter((thread) => thread.deletedAt === null),
+    { delegatedUnderParent: input.delegatedUnderParent },
+  );
+  for (const thread of listed) {
+    if (input.environmentId !== null && thread.environmentId !== input.environmentId) continue;
+    add(thread.createdAt, "started");
+    const run = thread.latestRun;
+    if (run?.status === "completed" || run?.status === "failed") add(run.completedAt, "finished");
+  }
+  return rows;
 }
 
 export function overviewBreakdown(

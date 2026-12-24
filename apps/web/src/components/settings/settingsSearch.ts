@@ -1217,7 +1217,7 @@ const SETTINGS_SEARCH_ITEMS = [
   ...KEYBINDING_SEARCH_ITEMS,
   {
     id: keybindingSearchAnchorId(OVERVIEW_COMMAND),
-    title: msg("Toggle Overview"),
+    title: msg("Toggle Queue"),
     to: "/settings/keybindings",
     searchTerms: [OVERVIEW_COMMAND, OVERVIEW_DEFAULT_KEY],
     secondary: true,

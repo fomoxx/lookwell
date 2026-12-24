@@ -1,5 +1,6 @@
 import { useAtomValue } from "@effect/atom-react";
 import { AuthDiagnosticsReadScope, type EnvironmentId } from "@t3tools/contracts";
+import * as DateTime from "effect/DateTime";
 import { useGT, useLocale, useMessages } from "gt-react";
 
 import { useSidebarOverview } from "../hooks/useSidebarOverview";
@@ -15,18 +16,18 @@ import {
   displayedMachineSample,
   isMachineUsageHigh,
 } from "../state/machineStatus.logic";
+import { useEnvironmentMachines } from "../state/environments";
 import { useEnvironmentQuery } from "../state/query";
 import { useEnvironmentScope } from "../state/session";
-import {
-  MachineDot,
-  MachinePercentage,
-  MachineTrend,
-  OfflineMachineLabel,
-} from "./MachineStatusMetrics";
+import { DeckStatusGlyph } from "./deck/statusLanguage";
+import { EnvironmentMachineIcon } from "./EnvironmentMachineIcon";
+import { MachinePercentage, MachineTrend, OfflineMachineLabel } from "./MachineStatusMetrics";
 import { Button } from "./ui/button";
 import { PopoverTitle } from "./ui/popover";
 
 const HOUR_MS = 60 * 60_000;
+const HISTORY_BUCKET_MS = 2 * 60_000;
+const CHART = { width: 160, height: 28 };
 
 function MachineResourceSummary({ environmentId }: { environmentId: EnvironmentId }) {
   const gt = useGT();
@@ -35,18 +36,62 @@ function MachineResourceSummary({ environmentId }: { environmentId: EnvironmentI
   const canRead = useEnvironmentScope(environmentId, AuthDiagnosticsReadScope);
   const { data, isPending, isSuccess } = useEnvironmentQuery(
     canRead
-      ? machineResourceHistory({ environmentId, input: { windowMs: HOUR_MS, bucketMs: HOUR_MS } })
+      ? machineResourceHistory({
+          environmentId,
+          input: { windowMs: HOUR_MS, bucketMs: HISTORY_BUCKET_MS },
+        })
       : null,
     messages,
   );
   if (!canRead || isPending) return null;
-  const hour = data?.buckets[0];
-  const percent = new Intl.NumberFormat(locale, { style: "percent" });
+  const buckets = (data?.buckets ?? []).filter((bucket) => bucket.maxProcessCount > 0);
+  if (!isSuccess || !data || buckets.length === 0) {
+    return <div className="text-2xs text-muted-foreground">{gt`T3 CPU · No data`}</div>;
+  }
+  const percent = new Intl.NumberFormat(locale, { style: "percent", maximumFractionDigits: 0 });
+  const average = buckets.reduce((sum, bucket) => sum + bucket.avgCpuPercent, 0) / buckets.length;
+  const peak = Math.max(...buckets.map((bucket) => bucket.maxCpuPercent));
+  const end = DateTime.toEpochMillis(data.readAt);
+  const bars = buckets.map((bucket) => {
+    const x = CHART.width * (1 - (end - DateTime.toEpochMillis(bucket.startedAt)) / data.windowMs);
+    const tall = (value: number) => (value / Math.max(1, peak)) * (CHART.height - 1);
+    return {
+      x: Math.max(0, x),
+      average: tall(bucket.avgCpuPercent),
+      peak: tall(bucket.maxCpuPercent),
+    };
+  });
+  const slot = CHART.width / Math.max(1, data.windowMs / data.bucketMs);
   return (
-    <div className="text-muted-foreground">
-      {isSuccess && hour && hour.maxProcessCount > 0
-        ? gt`T3 CPU · Last hour · average ${{ average: percent.format(hour.avgCpuPercent / 100) }} · peak ${{ peak: percent.format(hour.maxCpuPercent / 100) }}`
-        : gt`T3 CPU · No data`}
+    <div className="flex flex-col gap-1">
+      <svg
+        aria-hidden
+        viewBox={`0 0 ${CHART.width} ${CHART.height}`}
+        preserveAspectRatio="none"
+        className="h-7 w-full"
+      >
+        {bars.map((bar) => (
+          <g key={bar.x}>
+            <rect
+              className="fill-foreground/18"
+              x={bar.x}
+              width={Math.max(1, slot - 1)}
+              y={CHART.height - bar.peak}
+              height={bar.peak}
+            />
+            <rect
+              className="fill-foreground/65"
+              x={bar.x}
+              width={Math.max(1, slot - 1)}
+              y={CHART.height - bar.average}
+              height={bar.average}
+            />
+          </g>
+        ))}
+      </svg>
+      <div className="text-2xs text-muted-foreground tabular-nums">
+        {gt`T3 CPU · Last hour · average ${{ average: percent.format(average / 100) }} · peak ${{ peak: percent.format(peak / 100) }}`}
+      </div>
     </div>
   );
 }
@@ -66,7 +111,7 @@ function MachineHeartbeat({ environmentId }: { environmentId: EnvironmentId }) {
     <svg
       role="img"
       aria-label={gt`${{ online }} min online · ${{ offline }} min offline · ${{ missing: MACHINE_HEARTBEAT_LIMIT - online - offline }} min without data`}
-      className="h-3 w-full min-w-16 max-w-40"
+      className="h-2 w-full min-w-16"
       viewBox={`0 0 ${MACHINE_HEARTBEAT_LIMIT * 3} 12`}
       preserveAspectRatio="none"
     >
@@ -105,46 +150,83 @@ function DashboardMachineRow({
   const gt = useGT();
   const readings = useAtomValue(machineResourceReadingsAtom(environmentId));
   const latest = displayedMachineSample(readings, connected);
+  const kind = useEnvironmentMachines().get(environmentId) ?? "server";
   return (
     <tr
       className={cn(
-        "border-t border-border [&>td]:px-2 [&>td]:py-2 [&>td:first-child]:ps-0 [&>td:last-child]:pe-0",
-        focused && "bg-muted/35",
+        "border-t border-border align-middle [&>td]:px-2.5 [&>td]:py-2.5",
+        focused && "bg-foreground/5",
       )}
     >
       <td>
-        <div className="flex items-center gap-1.5 font-semibold break-all">
-          <MachineDot connected={connected} />
-          {label}
-        </div>
-        <div className="ps-3 text-2xs text-muted-foreground">
-          {connected ? gt`Online` : <OfflineMachineLabel environmentId={environmentId} />}
-          {connected && loadHistory ? (
-            <MachineResourceSummary environmentId={environmentId} />
-          ) : null}
+        <div className="flex items-center gap-2.5">
+          <span className="relative flex">
+            <EnvironmentMachineIcon
+              kind={kind}
+              aria-hidden
+              className={cn("size-5", !connected && "opacity-50")}
+            />
+            <span
+              aria-hidden
+              className={cn(
+                "absolute -end-0.5 -bottom-0.5 size-2 rounded-full ring-2 ring-popover",
+                connected ? "bg-success" : "bg-muted-foreground/60",
+              )}
+            />
+          </span>
+          <div className="min-w-0">
+            <div className="font-semibold wrap-anywhere">{label}</div>
+            <div className="text-2xs text-muted-foreground">
+              {connected ? gt`Online` : <OfflineMachineLabel environmentId={environmentId} />}
+            </div>
+          </div>
         </div>
       </td>
       {(["cpu", "memory"] as const).map((metric) => {
         const value = latest?.[metric] ?? null;
         return (
           <td key={metric}>
-            <div className="flex items-center gap-2 font-medium">
+            <div className="flex w-28 flex-col gap-1">
+              <span className="font-semibold">
+                <MachinePercentage value={value} />
+              </span>
               <MachineTrend
                 samples={readings.samples}
                 metric={metric}
                 warning={isMachineUsageHigh(value)}
               />
-              <MachinePercentage value={value} />
             </div>
           </td>
         );
       })}
-      <td>{gt`Running ${{ running }} · Waiting for you ${{ waiting }}`}</td>
-      <td>
-        <MachineHeartbeat environmentId={environmentId} />
+      <td className="min-w-32">
+        <div className="flex flex-col gap-1.5">
+          {connected && loadHistory ? (
+            <MachineResourceSummary environmentId={environmentId} />
+          ) : null}
+          <MachineHeartbeat environmentId={environmentId} />
+        </div>
+      </td>
+      <td className="whitespace-nowrap tabular-nums">
+        <span className="sr-only">{gt`Running ${{ running }} · Waiting for you ${{ waiting }}`}</span>
+        <span aria-hidden className="flex flex-col gap-1 text-2xs text-muted-foreground">
+          <span className={cn("flex items-center gap-1.5", running === 0 && "opacity-50")}>
+            <DeckStatusGlyph status="running" className="size-3" />
+            {running}
+          </span>
+          <span
+            className={cn(
+              "flex items-center gap-1.5",
+              waiting === 0 ? "opacity-50" : "font-semibold text-foreground",
+            )}
+          >
+            <DeckStatusGlyph status="input" className="size-3" />
+            {waiting}
+          </span>
+        </span>
       </td>
       <td>
-        <div className="flex items-center justify-end gap-1 whitespace-nowrap">
+        <div className="flex flex-col items-stretch gap-1 whitespace-nowrap">
           <Button
             variant={filtered ? "secondary" : "ghost-muted"}
             size="micro"
@@ -178,7 +260,7 @@ export function MachineDashboard({
   open,
   focusedEnvironmentId,
   selectedMachineId,
-  onOverview,
+  onDeck,
   onFilterMachine,
   onNewThreadOnMachine,
 }: {
@@ -187,7 +269,7 @@ export function MachineDashboard({
   open: boolean;
   focusedEnvironmentId: EnvironmentId | null;
   selectedMachineId: EnvironmentId | null;
-  onOverview: boolean;
+  onDeck: boolean;
   onFilterMachine: (environmentId: EnvironmentId) => void;
   onNewThreadOnMachine: (environmentId: EnvironmentId) => void;
 }) {
@@ -199,15 +281,15 @@ export function MachineDashboard({
         <PopoverTitle>{gt`Machines`}</PopoverTitle>
         <span className="text-xs text-muted-foreground">{gt`Usage trends · Last 10 minutes`}</span>
       </div>
-      <table className="w-full text-start text-xs">
+      <table className="-mx-2.5 w-[calc(100%+var(--spacing)*5)] table-fixed text-start text-xs">
         <thead>
-          <tr className="text-muted-foreground [&>th]:px-2 [&>th]:pb-1.5 [&>th]:text-start [&>th]:font-medium [&>th:first-child]:ps-0 [&>th:last-child]:pe-0">
-            <th scope="col">{gt`Machine`}</th>
-            <th scope="col">{gt`CPU`}</th>
-            <th scope="col">{gt`Memory`}</th>
-            <th scope="col">{gt`Threads`}</th>
+          <tr className="text-muted-foreground text-2xs [&>th]:px-2.5 [&>th]:pb-1.5 [&>th]:text-start [&>th]:font-medium [&>th]:whitespace-nowrap">
+            <th scope="col" className="w-38">{gt`Machine`}</th>
+            <th scope="col" className="w-33">{gt`CPU`}</th>
+            <th scope="col" className="w-33">{gt`Memory`}</th>
             <th scope="col">{gt`Heartbeat · Last hour`}</th>
-            <th scope="col" className="text-end">
+            <th scope="col" className="w-16">{gt`Threads`}</th>
+            <th scope="col" className="w-28 text-end">
               <span className="sr-only">{gt`Actions`}</span>
             </th>
           </tr>
@@ -223,7 +305,7 @@ export function MachineDashboard({
               waiting={countsByEnvironment.get(environmentId)?.waiting ?? 0}
               loadHistory={open}
               focused={focusedEnvironmentId === environmentId}
-              filtered={onOverview && selectedMachineId === environmentId}
+              filtered={onDeck && selectedMachineId === environmentId}
               onFilter={() => onFilterMachine(environmentId)}
               onNewThread={() => onNewThreadOnMachine(environmentId)}
             />

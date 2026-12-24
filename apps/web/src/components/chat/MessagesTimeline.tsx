@@ -130,6 +130,7 @@ import { TimelineSystemDivider } from "./TimelineSystemDivider";
 
 import { forwardWheelToTimeline } from "./timelineMinimapWheel";
 import { TimelineMinimap } from "./TimelineMinimap";
+import { AnswerStartButton } from "./TimelineOverlays";
 import {
   type TimelineRowSharedState,
   type TimelineRowActivityState,
@@ -195,6 +196,9 @@ function timelineListStateFor(identity: string): {
     },
   };
 }
+
+/** How much of an answer has to be out of view above before the way back to its start shows. */
+const ANSWER_START_HIDDEN_PX = 48;
 
 const TIMELINE_LIST_HEADER = <div className="h-3 sm:h-4" />;
 const TIMELINE_LIST_FADE_HEADER = (
@@ -1029,6 +1033,10 @@ const ConversationTimeline = memo(function ConversationTimeline({
         };
   const [minimapHitStrip, setMinimapHitStrip] = useState({ left: 0, width: 0 });
   const minimapRef = useRef<ComponentRef<typeof TimelineMinimap>>(null);
+  const answerStartRef = useRef<{ setShown(shown: boolean): void }>(null);
+  const lastAnswerIndex = rows.findLastIndex(
+    (row) => row.kind === "message" && row.message.role === "assistant",
+  );
   useImperativeHandle(turnNavigationRef, () => ({
     step: (direction) => minimapRef.current?.step(direction) ?? false,
   }));
@@ -1063,9 +1071,7 @@ const ConversationTimeline = memo(function ConversationTimeline({
   const refreshMinimap = useStableCallback(() => {
     const state = listRef.current?.getState?.();
     if (restoringThreadPosition || state?.data !== rows) return;
-    if (!state || minimapItems.length === 0) {
-      return;
-    }
+    if (!state) return;
 
     const firstBufferedIndex = state.startBuffered;
     const firstBufferedRow: HTMLElement | undefined =
@@ -1080,6 +1086,11 @@ const ConversationTimeline = memo(function ConversationTimeline({
           viewport.getBoundingClientRect().top -
           firstBufferedRow.getBoundingClientRect().top
         : state.scroll;
+    answerStartRef.current?.setShown(
+      lastAnswerIndex !== -1 &&
+        state.positionAtIndex(lastAnswerIndex) < scroll - ANSWER_START_HIDDEN_PX,
+    );
+    if (minimapItems.length === 0) return;
     const visibleRange = resolveTimelineMinimapVisibleRange({ ...state, scroll });
     // Long threads share a strip between items; it is in view if any of them is.
     const stripsInView = new Set<HTMLSpanElement>();
@@ -1974,6 +1985,20 @@ const ConversationTimeline = memo(function ConversationTimeline({
               )}
               ListHeaderComponent={listHeader}
               ListFooterComponent={timelineListFooter}
+            />
+            <AnswerStartButton
+              ref={answerStartRef}
+              bottom={contentInsetEndAdjustment + 4}
+              onScrollToStart={() => {
+                navigateTimeline();
+                void listRef.current?.scrollToIndex({
+                  index: lastAnswerIndex,
+                  // The list lines its last row up with the bottom unless told otherwise.
+                  viewPosition: 0,
+                  animated: !window.matchMedia("(prefers-reduced-motion: reduce)").matches,
+                  viewOffset: TIMELINE_MINIMAP_TARGET_OFFSET,
+                });
+              }}
             />
             <TimelineMinimap
               ref={minimapRef}

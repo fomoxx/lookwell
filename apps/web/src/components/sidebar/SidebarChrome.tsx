@@ -1,10 +1,4 @@
-import {
-  ArrowLeftIcon,
-  ArrowRightIcon,
-  ChartNoAxesColumnIcon,
-  LayoutDashboardIcon,
-  SettingsIcon,
-} from "lucide-react";
+import { ArrowLeftIcon, ArrowRightIcon, ChartNoAxesColumnIcon, SettingsIcon } from "lucide-react";
 import type { ReactNode } from "react";
 import { T, useGT } from "gt-react";
 import { memo } from "react";
@@ -241,7 +235,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
   const isOnUtilityPage = useLocation({
     select: (location) => isSidebarUtilityPage(location.pathname),
   });
-  const onOverview = useLocation({ select: (location) => location.pathname === "/" });
   const hasMcpFailures = useAtomValue(hasMcpFailuresAtom);
   const pullRequestsSupported = usePullRequestsSupported();
   const issuesSupported = useIssuesSupported();
@@ -331,17 +324,6 @@ const SidebarUtilityMenu = memo(function SidebarUtilityMenu() {
           ) : null}
         </>
       )}
-      {isMobile ? (
-        <SidebarMenuItem className="shrink-0">
-          <SidebarMenuButton
-            isActive={onOverview}
-            render={<Link to="/" activeOptions={{ exact: true }} onClick={closeMobileSidebar} />}
-          >
-            <LayoutDashboardIcon />
-            <span>{gt`Overview`}</span>
-          </SidebarMenuButton>
-        </SidebarMenuItem>
-      ) : null}
       <SidebarThreadUndoNotice />
       <SidebarUpdatePill />
       <SidebarHostPressureWarning />

@@ -349,7 +349,8 @@ describe("sidebar overview", () => {
       tabs
         .getByRole("button", { name: /^(alpha|beta),/ })
         .elements()
-        .map((tab) => tab.textContent?.replace(/\d+$/, ""));
+        // The accessible name; the text also holds the project's monogram.
+        .map((tab) => tab.getAttribute("aria-label")?.split(",")[0]);
     const folderLabels = () =>
       screen
         .getByTestId("sidebar-project-folder")
@@ -572,8 +573,9 @@ describe("sidebar overview", () => {
 
     await act(() => (last.element() as HTMLButtonElement).click());
     await expect.element(last).toHaveAttribute("aria-pressed", "true");
-    expect(last.element().getBoundingClientRect().right).toBeLessThanOrEqual(
-      viewport.getBoundingClientRect().right,
+    // The scroll range ends on a whole pixel, which can leave a fraction of the last tab beyond it.
+    expect(last.element().getBoundingClientRect().right).toBeLessThan(
+      viewport.getBoundingClientRect().right + 1,
     );
     await expect.element(right).not.toBeInTheDocument();
   });

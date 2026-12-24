@@ -7,6 +7,7 @@ import { LIVE_REFRESH_MIN_INTERVAL_MS } from "../hooks/useLiveRefresh";
 import { cn } from "../lib/utils";
 import { machineHeartbeatAtom } from "../state/machineStatus";
 import {
+  MACHINE_USAGE_HIGH,
   isMachineUsageHigh,
   latestMachineSample,
   machineTrendRuns,
@@ -75,8 +76,8 @@ export function MachineTrend({
   compact?: boolean;
   warning: boolean;
 }) {
-  const width = compact ? 40 : 64;
-  const height = compact ? 12 : 16;
+  const width = compact ? 40 : 112;
+  const height = compact ? 12 : 28;
   const latest = latestMachineSample(samples);
   const now = useSyncExternalStore(
     machineTrendClock.subscribe,
@@ -85,7 +86,18 @@ export function MachineTrend({
   );
   const runs = machineTrendRuns(samples, metric, now, LIVE_REFRESH_MIN_INTERVAL_MS);
   return (
-    <svg aria-hidden className="shrink-0 text-muted-foreground" width={width} height={height}>
+    <svg aria-hidden className="shrink-0 text-foreground/70" width={width} height={height}>
+      {compact ? null : (
+        <g fill="none" className="stroke-foreground/12">
+          <path d={`M0 ${height - 0.5}H${width}M0.5 0V${height}M${width / 2} 0V${height}`} />
+          {/* Where a reading starts to count as high. */}
+          <path
+            d={`M0 ${1 + (height - 2) * (1 - MACHINE_USAGE_HIGH)}H${width}`}
+            className="stroke-warning/60"
+            strokeDasharray="3 3"
+          />
+        </g>
+      )}
       {runs.map((pointsInRun, index) => {
         const run = pointsInRun.map(([position, usage]) => [
           1 + (width - 2) * position,

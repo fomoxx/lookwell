@@ -1,7 +1,9 @@
-import { T } from "gt-react";
-import { ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { T, useGT } from "gt-react";
+import { ArrowUpToLineIcon, ChevronDownIcon, PaperclipIcon } from "lucide-react";
+import { type Ref, useImperativeHandle, useState } from "react";
 
 import { Button } from "../ui/button";
+import { SharedTooltipTrigger } from "../ui/shared-tooltip";
 
 export function WorkspaceFileDropOverlay() {
   return (
@@ -51,6 +53,55 @@ export function ScrollToEndButton(props: {
           </span>
         )}
       </Button>
+    </div>
+  );
+}
+
+/**
+ * The way back to where the last answer begins, for as long as that is above the view. It keeps
+ * to the end of the lane, beside the line that closes an answer. Its visibility lives here, so
+ * scrolling and streaming do not render the timeline.
+ */
+export function AnswerStartButton({
+  ref,
+  bottom,
+  onScrollToStart,
+}: {
+  readonly ref: Ref<{ setShown(shown: boolean): void }>;
+  readonly bottom: number;
+  readonly onScrollToStart: () => void;
+}) {
+  const gt = useGT();
+  const [shown, setShown] = useState(false);
+  useImperativeHandle(ref, () => ({ setShown }), []);
+  if (!shown) return null;
+  const label = gt`Go to the start of the answer`;
+  return (
+    <div
+      className="chat-scroll-to-bottom pointer-events-none absolute z-30 py-1.5"
+      style={{ bottom }}
+    >
+      <div className="messages-timeline-row-frame">
+        <div className="chat-content-lane flex justify-end max-sm:pe-3">
+          <SharedTooltipTrigger
+            side="left"
+            label={label}
+            render={
+              <Button
+                data-answer-start="true"
+                aria-label={label}
+                onPointerDown={(event) => event.preventDefault()}
+                onClick={onScrollToStart}
+                className="pointer-events-auto"
+                size="icon-xs"
+                variant="glass"
+              />
+            }
+          >
+            <ArrowUpToLineIcon aria-hidden />
+          </SharedTooltipTrigger>
+        </div>
+      </div>
     </div>
   );
 }

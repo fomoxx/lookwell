@@ -1,7 +1,7 @@
 import { createFileRoute } from "@tanstack/react-router";
 
 import { HostedEmptyState } from "../components/HostedEmptyState";
-import { ProjectOverviewPage } from "../components/ProjectOverviewPage";
+import { QueuePage } from "../components/QueuePage";
 import { useEnvironments } from "../state/environments";
 
 function ChatIndexRouteView() {
@@ -13,7 +13,7 @@ function ChatIndexRouteView() {
     if (environments.length === 0) return <HostedEmptyState />;
   }
 
-  return <ProjectOverviewPage />;
+  return <QueuePage />;
 }
 
 export const Route = createFileRoute("/_chat/")({

@@ -31,10 +31,8 @@ import { __setClientSettingsForTests } from "~/hooks/useSettings";
 import { isMacPlatform } from "~/lib/utils";
 import { useRightPanelStore } from "~/rightPanelStore";
 import { getRouter } from "~/router";
-import { appAtomRegistry } from "~/rpc/atomRegistry";
 import { installChatRouteCommands } from "~/shortcuts/chatRouteCommands";
 import { updateOverviewKeybinding } from "~/state/overviewKeybindings";
-import { environmentThreadDetails } from "~/state/threads";
 import { buildAskAboutPullRequestHandoff } from "~/components/pullRequest/pullRequestDetail.logic";
 import { writeHandoffToComposer } from "~/components/pullRequest/usePullRequestActions";
 import { openThreadPopout, threadPopoutWindow } from "~/threadPopoutStore";
@@ -424,7 +422,7 @@ it("a file picked after the phone composer collapses still attaches", async () =
   await expect.element(page.getByRole("img", { name: "picked.png" })).toBeVisible();
 });
 
-it("toggles Overview from the focused composer, Settings, and Usage", async () => {
+it("toggles Queue from the focused composer, Settings, and Usage", async () => {
   const thread = threadWithHistory("overview-shortcut", 1);
   using _environment = installFakeEnvironment([thread], {
     threadFind: true,
@@ -494,9 +492,7 @@ it("toggles Overview from the focused composer, Settings, and Usage", async () =
   await act(() => updateOverviewKeybinding(undefined));
   await editor.click();
   expect(pressModKey(editor.element(), "g")).toBe(true);
-  await expect
-    .element(screen.getByRole("heading", { name: "Overview", exact: true }))
-    .toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
   await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
   await expect.element(editor).toBeVisible();
   expect(router.state.location.pathname).toBe(pathname);
@@ -505,9 +501,7 @@ it("toggles Overview from the focused composer, Settings, and Usage", async () =
     await act(() => router.navigate({ href }));
     expect(router.state.location.pathname).toBe(href);
     await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
-    await expect
-      .element(screen.getByRole("heading", { name: "Overview", exact: true }))
-      .toBeVisible();
+    await expect.element(screen.getByRole("heading", { name: "Queue", exact: true })).toBeVisible();
     await userEvent.keyboard("{ControlOrMeta>}g{/ControlOrMeta}");
     await expect.element(editor).toBeVisible();
     expect(router.state.location.pathname).toBe(pathname);

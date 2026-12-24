@@ -1,124 +1,66 @@
-import { useAtomValue } from "@effect/atom-react";
 import { Link } from "@tanstack/react-router";
-import {
-  collectLimitAccounts,
-  collectLimitPools,
-  displayLimitWindows,
-  type LimitPool,
-} from "@t3tools/shared/usageLimits";
-import { formatResetsIn } from "@t3tools/shared/usageLimitsCopy";
-import { useGT, useMessages } from "gt-react";
+import { useGT } from "gt-react";
 
-import { useNowMinute } from "../hooks/useNowMinute";
+import { useQuotaReadings } from "../hooks/useQuotaReadings";
 import { cn } from "../lib/utils";
-import { environmentPresentations } from "../state/presentation";
-import { PROVIDER_PRESENTATION } from "./usage/usageProviders";
+import { formatCompactDuration, QUOTA_TONE_TEXT, type QuotaReading } from "./deck/quota.logic";
+import { QuotaIcon } from "./deck/QuotaIcon";
+import { QuotaCard } from "./deck/QuotaPanel";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 
-const LOW_REMAINING_PERCENT = 20;
-const MINUTE_MS = 60_000;
-const HOUR_MS = 60 * MINUTE_MS;
-const DAY_MS = 24 * HOUR_MS;
-
-function formatCompactReset(window: LimitPool["windows"][number], now: number): string | null {
-  const nextReset = window.resets.find((reset) => reset.at > now);
-  if (!nextReset) return null;
-  const remaining = nextReset.at - now;
-  const days = Math.floor(remaining / DAY_MS);
-  const hours = Math.floor((remaining % DAY_MS) / HOUR_MS);
-  const minutes = Math.floor((remaining % HOUR_MS) / MINUTE_MS);
-  if (days > 0) return `${days}d${hours}h`;
-  if (hours > 0) return `${hours}h${minutes}m`;
-  return `${Math.max(1, minutes)}m`;
-}
-
-function poolPresentation(driver: LimitPool["driver"]) {
-  return Object.values(PROVIDER_PRESENTATION).find((entry) => entry.driverKind === driver);
-}
-
-function tightest(windows: readonly LimitPool["windows"][number][]) {
-  let found: LimitPool["windows"][number] | null = null;
-  for (const window of windows) {
-    if (found === null || window.remainingPercent < found.remainingPercent) found = window;
-  }
-  return found;
-}
-
-/** The strip shows the weekly limit (Gemini's for Antigravity, else the tightest weekly), or the tightest window. */
-function shownUsageWindow(pool: LimitPool) {
-  const windows = displayLimitWindows(pool);
-  const weekly = windows.filter((window) => window.kind === "weekly");
-  if (pool.driver === "antigravity") {
-    const geminiWeekly = tightest(weekly.filter((window) => window.id.startsWith("gemini-")));
-    if (geminiWeekly) return geminiWeekly;
-  }
-  return tightest(weekly) ?? tightest(windows);
-}
-
-function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
+function UsagePoolSegment({ quota, now }: { quota: QuotaReading; now: number }) {
   const gt = useGT();
-  const m = useMessages();
-  const shown = shownUsageWindow(pool);
-  if (!shown) return null;
-  const presentation = poolPresentation(pool.driver);
-  const name = presentation?.label ?? pool.driver;
-  const remaining = Math.round(shown.remainingPercent);
-  const low = remaining <= LOW_REMAINING_PERCENT;
-  const resetCompact = formatCompactReset(shown, now);
-  const windows = displayLimitWindows(pool);
+  const { label, primary, tone, resetAt } = quota;
+  const remaining = primary.remainingPercent;
+  const timeLeft = primary.paceRemainingPercent;
   return (
     <SharedTooltipTrigger
-      label={
-        <div className="flex flex-col gap-0.5 text-xs">
-          <span className="font-medium">{name}</span>
-          {windows.map((window) => {
-            const member = window.members[0];
-            const resets = member ? formatResetsIn(member.window, now, m, "in") : null;
-            const left = Math.round(window.remainingPercent);
-            return (
-              <span key={window.id} className="tabular-nums">
-                {resets
-                  ? gt`${{ window: window.label }}: ${{ percent: left }}% left, resets ${{ resets }}`
-                  : gt`${{ window: window.label }}: ${{ percent: left }}% left`}
-              </span>
-            );
-          })}
-        </div>
-      }
+      label={<QuotaCard quota={quota} now={now} />}
       render={
         <Link
           to="/usage"
-          aria-label={gt`${{ provider: name }} usage: ${{ percent: remaining }}% left`}
+          aria-label={gt`${{ provider: label }} usage: ${{ percent: remaining }}% left`}
           className="flex h-full shrink-0 items-center gap-1.5 px-2.5 text-2xs outline-none [-webkit-app-region:no-drag] hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring"
         />
       }
     >
-      <span
-        aria-hidden
-        className="size-1.5 shrink-0 rounded-full"
-        style={{ background: presentation?.color ?? "currentColor" }}
-      />
-      <span aria-hidden className="whitespace-nowrap">
-        {name}
+      <QuotaIcon quota={quota} className="size-3" />
+      <span aria-hidden className="hidden whitespace-nowrap @min-[120rem]/status:inline">
+        {label}
       </span>
-      <span aria-hidden className="h-1 w-8 shrink-0 overflow-hidden rounded-full bg-foreground/10">
+      {/* The notch is the window's time left; a bar that ends before it is burning too fast. */}
+      <span aria-hidden className="relative h-1.5 w-9 shrink-0 rounded-xs bg-foreground/12">
         <span
-          className={cn("block h-full rounded-full", low ? "bg-warning" : "bg-foreground/45")}
-          style={{ width: `${Math.max(0, Math.min(100, shown.remainingPercent))}%` }}
+          className={cn(
+            "absolute inset-y-0 start-0 rounded-xs",
+            tone === "critical" ? "bg-error" : tone === "low" ? "bg-warning" : "bg-foreground/65",
+          )}
+          style={{ width: `${Math.max(0, Math.min(100, remaining))}%` }}
         />
+        {timeLeft === null ? null : (
+          <span
+            className="absolute -inset-y-0.5 w-px bg-foreground ring-1 ring-sidebar"
+            style={{ insetInlineStart: `${timeLeft}%` }}
+          />
+        )}
       </span>
       <span
         aria-hidden
-        className={cn(
-          "tabular-nums",
-          low ? "font-medium text-warning-foreground" : "text-muted-foreground",
-        )}
+        className={cn("tabular-nums", tone !== "ok" && "font-semibold", QUOTA_TONE_TEXT[tone])}
       >
         {remaining}%
       </span>
-      {resetCompact ? (
-        <span aria-hidden className="text-muted-foreground/75 tabular-nums">
-          {resetCompact}
+      {resetAt !== null ? (
+        <span aria-hidden className="text-muted-foreground tabular-nums">
+          {formatCompactDuration(resetAt - now)}
+        </span>
+      ) : null}
+      {quota.session && quota.sessionAlert ? (
+        <span
+          aria-hidden
+          className={cn("font-semibold tabular-nums", QUOTA_TONE_TEXT[quota.sessionAlert])}
+        >
+          {quota.session.label} {quota.session.remainingPercent}%
         </span>
       ) : null}
     </SharedTooltipTrigger>
@@ -126,15 +68,12 @@ function UsagePoolSegment({ pool, now }: { pool: LimitPool; now: number }) {
 }
 
 export function UsageStatusStrip() {
-  const presentations = useAtomValue(environmentPresentations.presentationsWithProvidersAtom);
-  const minute = useNowMinute();
-  const now = Date.parse(`${minute}:00.000Z`);
-  const pools = collectLimitPools(collectLimitAccounts(presentations), now);
-  if (pools.length === 0) return null;
+  const { readings, now } = useQuotaReadings();
+  if (readings.length === 0) return null;
   return (
-    <div className="me-auto flex h-full w-max shrink-0 divide-x divide-border border-e border-border">
-      {pools.map((pool) => (
-        <UsagePoolSegment key={pool.driver} pool={pool} now={now} />
+    <div className="flex h-full w-max shrink-0 divide-x divide-border">
+      {readings.map((quota) => (
+        <UsagePoolSegment key={quota.driver} quota={quota} now={now} />
       ))}
     </div>
   );

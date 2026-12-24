@@ -33,9 +33,26 @@ In the model picker, use `Left`/`Shift+Tab` to move to the provider list, `Right
 
 Remap under **Copy Link or Thread** and **Copy Number** in **Settings → Keybindings**.
 
-## Overview
+## Queue and Overview
 
-Press `mod+g` to open **Overview** or return to the last thread you viewed (`overview.toggle`). The shortcut works in the composer. Use **Toggle Overview** in **Settings → Keybindings** to remap it on this client.
+Press `mod+g` to open **Queue** or return to the last thread you viewed (`overview.toggle`). The shortcut works in the composer. Use **Toggle Queue** in **Settings → Keybindings** to remap it on this client. **Overview** has no shortcut of its own; open it from the top of the sidebar or from the command palette.
+
+These keys work in Queue and cannot be changed:
+
+| Key                     | What it does                                                                |
+| ----------------------- | --------------------------------------------------------------------------- |
+| `J` / `K`               | Next or previous thread. A project's threads come one after another.        |
+| `Up` / `Down`           | Next or previous project.                                                   |
+| `Left` / `Right`        | Along the threads of one project.                                           |
+| `1`–`9`                 | Go to that project. Press the same number again to open its current thread. |
+| `Enter`                 | Open the thread.                                                            |
+| `A`–`D`                 | Pick an answer, when the agent asks one question and offers answers.        |
+| `Y` / `N`               | Approve or decline.                                                         |
+| `E`                     | Settle the thread.                                                          |
+| `S`, then a number      | Put the thread off until later.                                             |
+| `mod+z` (`thread.undo`) | Undo the last settle or put-off. This one can be remapped.                  |
+
+An answer or approval pressed in the moment a new thread takes its place is ignored, so it cannot land on the wrong one.
 
 ## Find
 

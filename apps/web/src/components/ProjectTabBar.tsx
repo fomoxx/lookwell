@@ -10,7 +10,14 @@ import {
 import { restrictToFirstScrollableAncestor, restrictToHorizontalAxis } from "@dnd-kit/modifiers";
 import { horizontalListSortingStrategy, SortableContext, useSortable } from "@dnd-kit/sortable";
 import { CSS } from "@dnd-kit/utilities";
-import { useEffect, useLayoutEffect, useRef, useState, type ComponentPropsWithRef } from "react";
+import {
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type ComponentPropsWithRef,
+  type ReactNode,
+} from "react";
 import { useGT } from "gt-react";
 import { ChevronLeftIcon, ChevronRightIcon } from "lucide-react";
 
@@ -19,6 +26,7 @@ import { cn } from "../lib/utils";
 import { observeResize } from "../lib/observeResize";
 import { isElectron } from "../env";
 import { COLLAPSED_SIDEBAR_TITLEBAR_INSET_CLASS } from "../workspaceTitlebar";
+import { ProjectFavicon } from "./ProjectFavicon";
 
 type Overview = ReturnType<typeof useSidebarOverview>;
 
@@ -35,21 +43,26 @@ const TAB_DRAG_ANNOUNCEMENTS = {
 function ProjectTabButton({
   label,
   count,
+  icon,
   className,
   ...props
-}: ComponentPropsWithRef<"button"> & { label: string; count: number }) {
+}: ComponentPropsWithRef<"button"> & { label: string; count: number; icon?: ReactNode }) {
   return (
     <button
       {...props}
       type="button"
       className={cn(
-        "flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2 text-xs font-medium text-muted-foreground outline-none hover:bg-sidebar-row-hover focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-sidebar-row-active aria-pressed:text-foreground",
+        "group/tab flex h-7 shrink-0 cursor-pointer items-center gap-1.5 whitespace-nowrap rounded-md px-2.5 text-xs font-medium text-muted-foreground outline-none transition-colors duration-100 hover:bg-sidebar-row-hover hover:text-foreground focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring aria-pressed:bg-foreground/10 aria-pressed:text-foreground",
         className,
       )}
     >
+      {icon}
       {label}
       {count > 0 ? (
-        <span aria-hidden className="font-semibold text-warning-foreground tabular-nums">
+        <span
+          aria-hidden
+          className="inline-flex h-4 min-w-4 items-center justify-center rounded-full bg-info/14 px-1 text-3xs font-semibold text-info-foreground tabular-nums group-aria-pressed/tab:bg-info group-aria-pressed/tab:text-white"
+        >
           {count}
         </span>
       ) : null}
@@ -238,6 +251,16 @@ export function ProjectTabBar({ overview }: { overview: Overview }) {
                       projectKey={group.projectKey}
                       label={group.displayName}
                       count={count}
+                      icon={
+                        group.isScratch || !group.memberProjects[0] ? undefined : (
+                          <ProjectFavicon
+                            project={group.memberProjects[0]}
+                            fallbackProjects={group.memberProjects.slice(1)}
+                            monogramTitle={group.displayName}
+                            className="size-3.5 opacity-75 group-hover/tab:opacity-100 group-aria-pressed/tab:opacity-100"
+                          />
+                        )
+                      }
                       disabled={tabs.length < 2}
                       aria-pressed={selectedProjectKeys.includes(group.projectKey)}
                       onClick={() => selectProject(group.projectKey)}
@@ -286,7 +309,7 @@ export function ProjectTabBar({ overview }: { overview: Overview }) {
                   <span
                     aria-label={gt`Waiting threads out of view`}
                     role="img"
-                    className="absolute end-0 top-0 size-1.5 rounded-full bg-warning"
+                    className="absolute end-0 top-0 size-1.5 rounded-full bg-info"
                   />
                 ) : null}
               </button>

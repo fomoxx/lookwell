@@ -3,7 +3,7 @@ import { thrownErrorMessage } from "@t3tools/client-runtime/errors";
 import { msg, T, useGT, useMessages, Var } from "gt-react";
 import { type MessageResolver } from "../i18n/messages";
 import { ThreadContextDragGhost } from "./chat/ThreadContextDragGhost";
-import { toggleOverview } from "./projectOverviewNavigation";
+import { toggleQueue } from "./projectOverviewNavigation";
 import { isMobileViewport } from "./ui/sidebar";
 import { threadPullRequestLinkMode } from "@t3tools/client-runtime/thread-pull-request-compatibility";
 import { visibleThreadPullRequests } from "@t3tools/shared/threadPullRequests";
@@ -77,6 +77,7 @@ import {
   FolderGit2Icon,
   FolderIcon,
   FolderPlusIcon,
+  InboxIcon,
   LayoutDashboardIcon,
   MessageSquareDashedIcon,
   LinkIcon,
@@ -153,7 +154,6 @@ import { useOrderWhileOpen } from "../hooks/useOrderWhileOpen";
 import { reportProjectFailure, useProjectPin } from "../hooks/useProjectGroupUpdate";
 import {
   readEnvironmentProviders,
-  useEnvironmentProviders,
   useEnvironments,
   usePrimaryEnvironmentId,
 } from "../state/environments";
@@ -658,7 +658,6 @@ function OpenCommandPaletteDialog(props: {
     : null;
   const keybindings = useAtomValue(primaryServerKeybindingsAtom);
   const overviewShortcutLabel = useAtomValue(overviewShortcutLabelAtom);
-  const providersByEnvironment = useEnvironmentProviders();
   const activeThreadHasSubagents = useThreadHasSubagents(
     activeThread ? scopeThreadRef(activeThread.environmentId, activeThread.id) : null,
   );
@@ -2151,21 +2150,23 @@ function OpenCommandPaletteDialog(props: {
 
   actionItems.push({
     kind: "action",
-    value: "action:overview",
-    searchTerms: [
-      "overview",
-      "running",
-      "waiting",
-      "projects",
-      "workbench",
-      "dashboard",
-      "machines",
-      "devices",
-    ],
-    title: gt`Toggle Overview`,
-    icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    value: "action:queue",
+    searchTerms: ["queue", "inbox", "waiting", "running", "later", "snoozed", "threads"],
+    title: gt`Toggle Queue`,
+    icon: <InboxIcon className={ITEM_ICON_CLASS} />,
     shortcutLabel: overviewShortcutLabel,
-    run: () => toggleOverview(router),
+    run: () => toggleQueue(router),
+  });
+
+  actionItems.push({
+    kind: "action",
+    value: "action:overview",
+    searchTerms: ["overview", "workbench", "dashboard", "charts", "trends", "machines", "devices"],
+    title: gt`Open Overview`,
+    icon: <LayoutDashboardIcon className={ITEM_ICON_CLASS} />,
+    run: async () => {
+      await navigate({ to: "/overview" });
+    },
   });
 
   actionItems.push({

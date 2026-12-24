@@ -162,6 +162,8 @@ export function recordMachineHeartbeat(
   return { ...connection, minute, offlineMinutes, states };
 }
 
+export const MACHINE_USAGE_HIGH = 0.85;
+
 export function isMachineUsageHigh(value: number | null): boolean {
-  return value !== null && value >= 0.85;
+  return value !== null && value >= MACHINE_USAGE_HIGH;
 }

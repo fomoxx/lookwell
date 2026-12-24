@@ -8,7 +8,7 @@ import { isCommandPaletteOpen, openCommandPalette } from "../commandPaletteBus";
 import { dispatchCommandPalette, useCommandPaletteStore } from "../commandPaletteStore";
 import { useComposerDraftStore } from "../composerDraftStore";
 import { dispatchPreviewAction, type PreviewAction } from "../components/preview/previewActionBus";
-import { toggleOverview } from "../components/projectOverviewNavigation";
+import { toggleQueue } from "../components/projectOverviewNavigation";
 import { isAppModalPage } from "../components/sidebar/mainAppLocation";
 import { isMobileViewport } from "../components/ui/sidebar";
 import { isBrowserSurfaceFocused, isPanelFindAvailable } from "../lib/previewFocus";
@@ -45,7 +45,7 @@ import { blockConfirmationShortcut, type CommandHandler, registerCommands } from
 const CHAT_ROUTE_ID = "/_chat";
 
 /**
- * Chat and preview commands follow the foreground chat view. The Overview
+ * Chat and preview commands follow the foreground chat view. The Queue
  * command also works from modal pages such as Settings and Usage.
  */
 export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () => void {
@@ -254,7 +254,7 @@ export function installChatRouteCommands(router: AnyRouter, m: M = mSource): () 
         if (blockConfirmationShortcut(event)) return;
         claim(event);
         if (isCommandPaletteOpen()) dispatchCommandPalette({ _tag: "SetOpen", open: false });
-        if (!event.repeat) void toggleOverview(router);
+        if (!event.repeat) void toggleQueue(router);
       },
     },
   );

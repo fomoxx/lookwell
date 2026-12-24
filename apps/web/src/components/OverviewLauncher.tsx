@@ -12,6 +12,7 @@ import {
 } from "react";
 
 import { Button } from "./ui/button";
+import { LauncherDeck } from "./deck/LauncherDeck";
 import { createCatMotion } from "./OverviewLauncher.motion";
 import { useMediaQuery } from "../hooks/useMediaQuery";
 import { useLocalStorage } from "../hooks/useLocalStorage";
@@ -20,7 +21,8 @@ import { useStableCallback } from "../hooks/useStableCallback";
 import { useViewportSize } from "../hooks/useViewportSize";
 import { cn } from "../lib/utils";
 import { overviewShortcutLabelAtom } from "../state/overviewKeybindings";
-import { registerOverviewLauncher, toggleOverview } from "./projectOverviewNavigation";
+import { isDeckPage, registerOverviewLauncher, toggleQueue } from "./projectOverviewNavigation";
+import { PreviewCard, PreviewCardPopup, PreviewCardTrigger } from "./ui/preview-card";
 import { SharedTooltipTrigger } from "./ui/shared-tooltip";
 import { useSidebar } from "./ui/sidebar";
 
@@ -28,8 +30,10 @@ export const OVERVIEW_LAUNCHER_POSITION_STORAGE_KEY = "t3code:overview-launcher-
 const LAUNCHER_SIZE = 60;
 const EDGE_MARGIN = 12;
 const DRAG_THRESHOLD = 4;
-// Bottom-right, clear of the 24px machine status bar.
-const DEFAULT_POSITION = { right: 20, bottom: 44 };
+// Bottom-right, clear of the status bar and of a composer that reaches the window's edge.
+const DEFAULT_POSITION = { right: 20, bottom: 168 };
+const CARD_OPEN_DELAY_MS = 220;
+const CARD_CLOSE_DELAY_MS = 140;
 
 /** Stored as the launcher's centre in viewport fractions so it survives window resizes. */
 const LauncherPosition = Schema.NullOr(Schema.Struct({ x: Schema.Number, y: Schema.Number }));
@@ -92,7 +96,7 @@ export function OverviewLauncher({ visible }: { visible: boolean }) {
 function OverviewLauncherButton() {
   const gt = useGT();
   const router = useRouter();
-  const onOverview = useLocation({ select: (location) => location.pathname === "/" });
+  const onDeck = useLocation({ select: (location) => isDeckPage(location.pathname) });
   const waiting = useOverviewWaitingCount();
   const shortcut = useAtomValue(overviewShortcutLabelAtom);
   const viewport = useViewportSize();
@@ -103,7 +107,7 @@ function OverviewLauncherButton() {
   );
   const [motionEnabled] = useLauncherMotion();
   const reduced = useMediaQuery("(prefers-reduced-motion: reduce)");
-  const animated = motionEnabled && !reduced && !onOverview;
+  const animated = motionEnabled && !reduced && !onDeck;
   const glyph = useRef<SVGSVGElement>(null);
   const motion = useRef<ReturnType<typeof createCatMotion> | null>(null);
   const previousWaiting = useRef(waiting);
@@ -119,6 +123,7 @@ function OverviewLauncherButton() {
     moved: boolean;
   } | null>(null);
   const suppressClick = useRef(false);
+  const [cardOpen, setCardOpen] = useState(false);
   const origin = drag ?? launcherOrigin(stored, viewport);
 
   const getCenter = useStableCallback(() => ({
@@ -146,12 +151,12 @@ function OverviewLauncherButton() {
 
   // oxlint-disable-next-line t3code/no-unreasoned-state-sync -- A route change can interrupt a long press before pointerup.
   useEffect(() => {
-    if (onOverview) return;
+    if (onDeck) return;
     return () => {
       if (gesture.current) window.clearTimeout(gesture.current.holdTimer);
       gesture.current = null;
     };
-  }, [onOverview]);
+  }, [onDeck]);
 
   const onPointerDown = (event: ReactPointerEvent<HTMLButtonElement>) => {
     if (event.button !== 0 || !event.isPrimary || gesture.current) return;
@@ -201,59 +206,71 @@ function OverviewLauncherButton() {
     setDrag(null);
   };
 
-  const label = waiting > 0 ? gt`Overview, ${{ count: waiting }} waiting` : gt`Overview`;
+  const label =
+    waiting > 0
+      ? gt`Queue, ${{ count: waiting }} waiting`
+      : gt({ context: "page that lists the threads waiting for the user" })`Queue`;
   return (
-    <SharedTooltipTrigger
-      disabled={onOverview || drag !== null}
-      label={shortcut ? gt`Toggle Overview (${{ shortcut }})` : gt`Toggle Overview`}
-      render={
-        <button
-          ref={registerOverviewLauncher}
-          type="button"
-          aria-label={label}
-          inert={onOverview}
-          data-overview-launcher=""
-          onPointerDown={onPointerDown}
-          onPointerMove={onPointerMove}
-          onPointerUp={onPointerEnd}
-          onPointerCancel={onPointerEnd}
-          onLostPointerCapture={onPointerEnd}
-          onContextMenu={(event) => event.preventDefault()}
-          onClick={(event) => {
-            if (suppressClick.current && event.detail !== 0) {
-              suppressClick.current = false;
-              return;
-            }
-            void toggleOverview(router);
-          }}
-          style={{
-            left: origin.left,
-            top: origin.top,
-            width: LAUNCHER_SIZE,
-            height: LAUNCHER_SIZE,
-          }}
-          className={cn(
-            "group/launcher fixed z-40 flex touch-none cursor-pointer select-none items-center justify-center rounded-full outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
-            "bg-transparent motion-safe:hover:scale-105",
-            // Keep the launcher's bounds for the Overview transition in both directions.
-            onOverview && "invisible",
-            drag
-              ? "cursor-grabbing scale-105"
-              : "motion-safe:transition-transform motion-safe:duration-200 motion-safe:active:scale-95",
-          )}
-        >
-          <OverviewGlyph glyphRef={glyph} />
-          {waiting > 0 ? (
-            <span
-              aria-hidden
-              className="absolute end-0 bottom-0 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-primary px-1 text-2xs font-semibold text-primary-foreground tabular-nums"
-            >
-              {waiting > 99 ? "99+" : waiting}
-            </span>
-          ) : null}
-        </button>
-      }
-    />
+    <PreviewCard
+      open={cardOpen && !onDeck && drag === null}
+      onOpenChange={(open) => setCardOpen(open && gesture.current === null)}
+    >
+      <PreviewCardTrigger
+        delay={CARD_OPEN_DELAY_MS}
+        closeDelay={CARD_CLOSE_DELAY_MS}
+        render={
+          <button
+            ref={registerOverviewLauncher}
+            type="button"
+            aria-label={label}
+            inert={onDeck}
+            data-overview-launcher=""
+            onPointerDown={onPointerDown}
+            onPointerMove={onPointerMove}
+            onPointerUp={onPointerEnd}
+            onPointerCancel={onPointerEnd}
+            onLostPointerCapture={onPointerEnd}
+            onContextMenu={(event) => event.preventDefault()}
+            onClick={(event) => {
+              if (suppressClick.current && event.detail !== 0) {
+                suppressClick.current = false;
+                return;
+              }
+              setCardOpen(false);
+              void toggleQueue(router);
+            }}
+            style={{
+              left: origin.left,
+              top: origin.top,
+              width: LAUNCHER_SIZE,
+              height: LAUNCHER_SIZE,
+            }}
+            className={cn(
+              "group/launcher fixed z-40 flex touch-none cursor-pointer select-none items-center justify-center rounded-full outline-none [-webkit-app-region:no-drag] focus-visible:ring-2 focus-visible:ring-inset focus-visible:ring-ring",
+              "bg-transparent motion-safe:hover:scale-105",
+              // Keep the launcher's bounds for the Queue transition in both directions.
+              onDeck && "invisible",
+              drag
+                ? "cursor-grabbing scale-105"
+                : "motion-safe:transition-transform motion-safe:duration-200 motion-safe:active:scale-95",
+            )}
+          >
+            <OverviewGlyph glyphRef={glyph} />
+            {waiting > 0 ? (
+              <span
+                aria-hidden
+                className="absolute end-0 bottom-0 flex h-4.5 min-w-4.5 items-center justify-center rounded-full bg-foreground px-1 text-2xs font-semibold text-background tabular-nums ring-2 ring-background"
+              >
+                {waiting > 99 ? "99+" : waiting}
+              </span>
+            ) : null}
+          </button>
+        }
+      />
+      <PreviewCardPopup side="left" align="end" sideOffset={10}>
+        <LauncherDeck shortcut={shortcut} onNavigate={() => setCardOpen(false)} />
+      </PreviewCardPopup>
+    </PreviewCard>
   );
 }
 

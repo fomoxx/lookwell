@@ -62,19 +62,19 @@ vi.mock(import("./KeybindingsSettings.logic"), async (original) => {
 });
 import { KeybindingsSettingsPanel } from "./KeybindingsSettings";
 
-it("remaps, unassigns, and resets Overview without a server mutation", async () => {
+it("remaps, unassigns, and resets Queue without a server mutation", async () => {
   const mutate = vi.fn();
   using _binding = { [Symbol.dispose]: () => updateOverviewKeybinding(undefined) };
   await vi.mocked(atomCommands.useAtomCommand).withImplementation(
     () => mutate as never,
     async () => {
       await using screen = await render(<KeybindingsSettingsPanel />);
-      await screen.getByRole("searchbox", { name: "Search keybindings" }).fill("Toggle Overview");
-      const edit = screen.getByRole("button", { name: /Edit shortcut for Toggle Overview:/ });
+      await screen.getByRole("searchbox", { name: "Search keybindings" }).fill("Toggle Queue");
+      const edit = screen.getByRole("button", { name: /Edit shortcut for Toggle Queue:/ });
       await expect.element(edit).toHaveAccessibleName(/(?:Ctrl\+G|⌘G)$/);
       await edit.click();
       await expect
-        .element(screen.getByRole("textbox", { name: "Keybinding for Toggle Overview" }))
+        .element(screen.getByRole("textbox", { name: "Keybinding for Toggle Queue" }))
         .toHaveFocus();
       await userEvent.keyboard("{ControlOrMeta>}f{/ControlOrMeta}");
       await expect.element(screen.getByLabelText(/Conflicts with .*Chat: Find/)).toBeVisible();

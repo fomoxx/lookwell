@@ -145,6 +145,8 @@ describe("sidebar attention queue", () => {
     expect(
       isSidebarWaiting(resolveThreadListRowStatus(needsInput), hasUnseenCompletion(needsInput)),
     ).toBe(true);
+    // An agent held up by something only the user can do outside the thread waits on them too.
+    expect(isSidebarWaiting("action", false)).toBe(true);
   });
 });
 

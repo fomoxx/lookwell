@@ -50,7 +50,6 @@ import {
   CheckIcon,
   CircleAlertIcon,
   CircleCheckIcon,
-  CircleDashedIcon,
   CircleDotDashedIcon,
   ClockIcon,
   FolderGit2Icon,
@@ -99,10 +98,12 @@ import { cn } from "~/lib/utils";
 import { textDirection } from "~/textDirection";
 import { EnvironmentMachineIcon } from "../EnvironmentMachineIcon";
 import {
+  AgentRunningIcon,
   AlarmClockFilledIcon,
   CircleAlertFilledIcon,
   CircleCheckFilledIcon,
   CircleHelpFilledIcon,
+  CirclePauseFilledIcon,
   ShieldAlertFilledIcon,
   UserAlertFilledIcon,
   UserFilledIcon,
@@ -709,13 +710,14 @@ const dropVerbBadge: Record<SidebarDropVerb, ReactNode> = {
 
 const TOP_STATUS_ICONS = {
   connection: UnplugIcon,
-  working: CircleDashedIcon,
+  working: AgentRunningIcon,
   waiting: CircleDotDashedIcon,
   input: CircleHelpFilledIcon,
   action: UserAlertFilledIcon,
   request: UserFilledIcon,
   approval: ShieldAlertFilledIcon,
   failed: CircleAlertFilledIcon,
+  limited: CirclePauseFilledIcon,
   done: CircleCheckFilledIcon,
   woke: AlarmClockFilledIcon,
 } as const;
@@ -751,7 +753,8 @@ export function resolveThreadStatusPresentation(
               ? gt({ context: "thread status: working on a goal" })`Goal`
               : gt({ context: "thread status" })`Working`,
         icon: "working" as const,
-        className: "text-info-foreground",
+        // Ink, not color: a working agent asks nothing. Color is kept for rows that want the user.
+        className: "text-secondary-label",
       }
     : input.status === "waiting"
       ? {
@@ -769,7 +772,7 @@ export function resolveThreadStatusPresentation(
           ? {
               label: gt({ context: "thread status: needs user input" })`Input`,
               icon: "input" as const,
-              className: "text-indigo-600 dark:text-indigo-300",
+              className: "text-info-foreground",
             }
           : input.status === "action"
             ? {
@@ -778,7 +781,7 @@ export function resolveThreadStatusPresentation(
                     "thread status: the agent waits until the user does something outside the thread",
                 })`Needs you`,
                 icon: "action" as const,
-                className: "text-indigo-600 dark:text-indigo-300",
+                className: "text-info-foreground",
               }
             : input.status === "request"
               ? {
@@ -789,8 +792,8 @@ export function resolveThreadStatusPresentation(
               : input.status === "limited"
                 ? {
                     label: gt({ context: "thread status: usage limited" })`Limited`,
-                    icon: "failed" as const,
-                    className: "text-warning-foreground",
+                    icon: "limited" as const,
+                    className: "text-error-foreground",
                   }
                 : input.status === "failed"
                   ? {
@@ -802,7 +805,7 @@ export function resolveThreadStatusPresentation(
                     ? {
                         label: gt({ context: "thread status: woke from snooze" })`Woke`,
                         icon: "woke" as const,
-                        className: "text-info-foreground",
+                        className: "text-success-foreground",
                       }
                     : input.unread
                       ? {

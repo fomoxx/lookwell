@@ -1,3 +1,4 @@
+// oxlint-disable t3code/no-mock-soup-in-tests -- these mocks predate the rule; the upstream allowlist does not know this fork's test files
 import { RegistryContext } from "@effect/atom-react";
 import { Navigate, useLocation } from "@tanstack/react-router";
 import { minuteTick } from "@t3tools/client-runtime/clock";
@@ -12,8 +13,11 @@ import {
 import {
   AuthDiagnosticsReadScope,
   EnvironmentId,
+  NodeId,
   ProjectId,
+  ProviderSessionId,
   RunId,
+  RuntimeRequestId,
   ThreadId,
   type ResourceTelemetryHistory,
   type ScopedThreadRef,
@@ -47,9 +51,10 @@ import {
 } from "../state/entities";
 import { machineHeartbeatAtom, machineResourceHistory } from "../state/machineStatus";
 import { machineTrendClock } from "../state/machineTrendClock";
-import { useEnvironmentScope } from "../state/session";
+import { readEnvironmentScope, useEnvironmentScope } from "../state/session";
 import { useEnvironmentShellStatus } from "../state/shell";
 import { threadFamilies, useEnvironmentThread } from "../state/threads";
+import { useOrchestrationCommand } from "../state/use-orchestration-command";
 import { makeThreadFixture, makeThreadProjectionFixture } from "../test-fixtures";
 import { isThreadHiddenByTagFilter, isThreadRoutePathname } from "../threadRoutes";
 import { useUiStateStore } from "../uiStateStore";
@@ -57,10 +62,11 @@ import { AppSidebarLayout } from "./AppSidebarLayout";
 import { OVERVIEW_LAUNCHER_POSITION_STORAGE_KEY } from "./OverviewLauncher";
 import { ProjectOverviewPage } from "./ProjectOverviewPage";
 import { ProjectTabBar } from "./ProjectTabBar";
+import { QueuePage } from "./QueuePage";
 import { ThreadRouteView } from "./ThreadRouteView";
 import {
   OVERVIEW_RECENT_THREADS_STORAGE_KEY,
-  toggleOverview,
+  toggleQueue,
   useRememberOverviewThread,
 } from "./projectOverviewNavigation";
 import { SharedTooltipProvider } from "./ui/shared-tooltip";
@@ -70,10 +76,12 @@ import { ToastProvider } from "./ui/toast";
 // Exercise the production shell and tab bar with shell fixtures; opening a thread stands in for a chat subscription.
 vi.mock(import("./Sidebar"), async () => {
   const { SidebarChromeFooter } = await import("./sidebar/SidebarChrome");
+  const { SidebarDeckNav } = await import("./sidebar/SidebarDeckNav");
   const { SidebarContent } = await import("./ui/sidebar");
   return {
     default: () => (
       <>
+        <SidebarDeckNav />
         <SidebarContent />
         <SidebarChromeFooter isElectron={false} />
       </>
@@ -89,6 +97,7 @@ vi.mock("../state/machineStatus", { spy: true });
 vi.mock("../state/session", { spy: true });
 vi.mock("../state/shell", { spy: true });
 vi.mock("../state/threads", { spy: true });
+vi.mock("../state/use-orchestration-command", { spy: true });
 vi.mock("./ChatView", () => ({ default: () => null }));
 
 const local = EnvironmentId.make("local");
@@ -150,28 +159,33 @@ function ChatFixture() {
 }
 
 function AppFixture({ chat = <ChatFixture /> }: { chat?: ReactNode }) {
-  const onOverview = useLocation({ select: (location) => location.pathname === "/" });
+  const pathname = useLocation({ select: (location) => location.pathname });
+  const view =
+    pathname === "/" ? <QueuePage /> : pathname === "/overview" ? <ProjectOverviewPage /> : chat;
   return (
     <ToastProvider>
       <SharedTooltipProvider>
-        <AppSidebarLayout>{onOverview ? <ProjectOverviewPage /> : chat}</AppSidebarLayout>
+        <AppSidebarLayout>{view}</AppSidebarLayout>
       </SharedTooltipProvider>
     </ToastProvider>
   );
 }
 
-function overviewButton(screen: Screen, name = "Overview") {
+/** The card the queue keys act on. */
+function currentCard() {
+  return document.querySelector<HTMLElement>("[data-queue-card][aria-current]")!;
+}
+
+function launcherButton(screen: Screen, name = "Queue") {
   return screen.getByRole("button", { name, exact: true });
 }
 
 function setup(projects: ReturnType<typeof project>[]) {
   vi.mocked(useEnvironmentThread).mockReturnValue(EMPTY_ENVIRONMENT_THREAD_STATE);
   const state = useUiStateStore.getState();
-  const savedStorage = [
-    "chat_thread_sidebar_open",
-    OVERVIEW_RECENT_THREADS_STORAGE_KEY,
-    "t3code:overview:charts",
-  ].map((key) => [key, localStorage.getItem(key)] as const);
+  const savedStorage = ["chat_thread_sidebar_open", OVERVIEW_RECENT_THREADS_STORAGE_KEY].map(
+    (key) => [key, localStorage.getItem(key)] as const,
+  );
   for (const [key] of savedStorage) localStorage.removeItem(key);
   useUiStateStore.setState({
     projectOrder: [],
@@ -230,7 +244,7 @@ function setup(projects: ReturnType<typeof project>[]) {
   };
 }
 
-it("opens Overview from the floating launcher and keeps the queue across sidebar project tab changes", async () => {
+it("opens Queue from the floating launcher and keeps the queue across sidebar project tab changes", async () => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   const beta = project("beta", remote);
@@ -263,23 +277,21 @@ it("opens Overview from the floating launcher and keeps the queue across sidebar
   await act(() => screen.router!.navigate({ href: "/local/older" }));
   const tabs = screen.getByRole("navigation", { name: "Project tabs" });
   const sidebar = screen.getByRole("navigation", { name: "Threads" });
-  const overview = overviewButton(screen, "Overview, 1 waiting");
-  await expect.element(overview).toBeVisible();
+  const launcher = launcherButton(screen, "Queue, 1 waiting");
+  await expect.element(launcher).toBeVisible();
   const footer = screen.getByRole("contentinfo");
   await expect.element(footer).toBeVisible();
-  await expect.element(footer.getByRole("button", { name: /Overview/ })).not.toBeInTheDocument();
+  await expect.element(footer.getByRole("button", { name: /Queue/ })).not.toBeInTheDocument();
   await expect.element(sidebar).toBeVisible();
 
-  await overview.click();
-  await expect.element(overview).not.toBeInTheDocument();
+  await launcher.click();
+  await expect.element(launcher).not.toBeInTheDocument();
   expect(screen.router!.state.location.pathname).toBe("/");
   await expect.element(sidebar).toBeVisible();
-  const activeWork = screen.getByRole("region", { name: "In progress" });
-  const remoteWork = activeWork.getByRole("link", {
-    name: /Remote processing.*Running for 18m.*Offline/,
-  });
+  const remoteWork = screen
+    .getByRole("listitem", { name: "beta: 1 waiting, 1 running" })
+    .getByRole("link", { name: /^Remote processing/ });
   await expect.element(remoteWork).toBeVisible();
-  expect(screen.getByRole("link", { name: /Remote processing/ }).elements()).toHaveLength(1);
 
   const allTab = tabs.getByRole("button", { name: "All", exact: true });
   const alphaTab = tabs.getByRole("button", { name: "alpha" });
@@ -289,7 +301,7 @@ it("opens Overview from the floating launcher and keeps the queue across sidebar
   await expect.element(allTab).toHaveAttribute("aria-pressed", "false");
   expect(useUiStateStore.getState().sidebarProjectScopeKeys).toHaveLength(1);
   expect(screen.router!.state.location.pathname).toBe("/");
-  await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Queue", level: 1 })).toBeVisible();
   await expect.element(tabs.getByRole("button", { name: /^beta/ })).toBeVisible();
   await expect.element(remoteWork).toBeVisible();
 
@@ -302,8 +314,8 @@ it("opens Overview from the floating launcher and keeps the queue across sidebar
   await sidebarToggle.click();
   await expect.element(sidebarToggle).toHaveAttribute("aria-pressed", "false");
 
-  await act(() => toggleOverview(screen.router!));
-  await expect.element(overview).toBeVisible();
+  await act(() => toggleQueue(screen.router!));
+  await expect.element(launcher).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/older");
   await expect.element(sidebarToggle).toHaveAttribute("aria-pressed", "false");
 
@@ -314,7 +326,7 @@ it("opens Overview from the floating launcher and keeps the queue across sidebar
   await expect.element(sidebar).toBeVisible();
 });
 
-it.each(["launch", "removed"])("returns from Overview with a %s session", async (scenario) => {
+it.each(["launch", "removed"])("returns from Queue with a %s session", async (scenario) => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
@@ -329,14 +341,14 @@ it.each(["launch", "removed"])("returns from Overview with a %s session", async 
   await using screen = await render(<AppFixture />, {
     router: scenario === "launch" ? "/" : "/local/older",
   });
-  const overview = overviewButton(screen);
+  const launcher = launcherButton(screen);
   if (scenario === "removed") {
-    await overview.click();
+    await launcher.click();
     vi.mocked(readThreadShells).mockReturnValue([{ ...older, deletedAt: createdAt }, latest]);
   }
-  await expect.element(overview).not.toBeInTheDocument();
-  await act(() => toggleOverview(screen.router!));
-  await expect.element(overview).toBeVisible();
+  await expect.element(launcher).not.toBeInTheDocument();
+  await act(() => toggleQueue(screen.router!));
+  await expect.element(launcher).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/latest");
 });
 
@@ -358,16 +370,16 @@ it("returns to the previously displayed session after a reload that omits its sh
 
   {
     await using screen = await render(<AppFixture />, { router: "/local/older" });
-    await overviewButton(screen).click();
-    await expect.element(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
+    await launcherButton(screen).click();
+    await expect.element(screen.getByRole("heading", { name: "Queue" })).toBeVisible();
   }
 
   vi.mocked(useQuietThreadShells).mockReturnValue([loaded]);
   vi.mocked(readThreadShells).mockReturnValue([loaded]);
   await using screen = await render(<AppFixture />, { router: "/" });
-  const overview = overviewButton(screen);
-  await act(() => toggleOverview(screen.router!));
-  await expect.element(overview).toBeVisible();
+  const launcher = launcherButton(screen);
+  await act(() => toggleQueue(screen.router!));
+  await expect.element(launcher).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/older");
 });
 
@@ -382,9 +394,9 @@ it("returns to Birch when the tag filter hides the more recently displayed Atlas
 
   await using screen = await render(<AppFixture />, { router: "/local/birch" });
   await act(() => screen.router!.navigate({ href: "/local/atlas" }));
-  const overview = overviewButton(screen);
-  await overview.click();
-  await expect.element(overview).not.toBeInTheDocument();
+  const launcher = launcherButton(screen);
+  await launcher.click();
+  await expect.element(launcher).not.toBeInTheDocument();
 
   vi.mocked(readHiddenThreadKeys).mockReturnValue(
     hiddenThreadKeys([
@@ -395,8 +407,8 @@ it("returns to Birch when the tag filter hides the more recently displayed Atlas
       },
     ]),
   );
-  await act(() => toggleOverview(screen.router!));
-  await expect.element(overview).toBeVisible();
+  await act(() => toggleQueue(screen.router!));
+  await expect.element(launcher).toBeVisible();
   expect(screen.router!.state.location.pathname).toBe("/local/birch");
 });
 
@@ -447,7 +459,7 @@ it("forgets Atlas when its off-shell route is rejected and opens Birch on the ne
     <AppFixture chat={<ThreadFixture threads={[atlasRef, birchRef]} />} />,
     { router: "/" },
   );
-  await act(() => toggleOverview(screen.router!));
+  await act(() => toggleQueue(screen.router!));
   await vi.waitFor(() => {
     expect(screen.router!.state.location.pathname).toBe("/");
     expect(JSON.parse(localStorage.getItem(OVERVIEW_RECENT_THREADS_STORAGE_KEY)!)).toEqual([
@@ -455,11 +467,11 @@ it("forgets Atlas when its off-shell route is rejected and opens Birch on the ne
     ]);
   });
   expect(screen.router!.state.location.state.__TSR_index).toBe(1);
-  await act(() => toggleOverview(screen.router!));
+  await act(() => toggleQueue(screen.router!));
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/birch"));
 });
 
-it("redirects to Overview when a filter hides a thread after a successful Overview return", async () => {
+it("redirects to Queue when a filter hides a thread after a successful Queue return", async () => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
@@ -480,7 +492,7 @@ it("redirects to Overview when a filter hides a thread after a successful Overvi
   await using screen = await render(<AppFixture chat={<ThreadFixture threads={threads} />} />, {
     router: "/",
   });
-  await act(() => toggleOverview(screen.router!));
+  await act(() => toggleQueue(screen.router!));
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/atlas"));
 
   const hidden = hiddenThreadKeys([
@@ -499,42 +511,37 @@ it("redirects to Overview when a filter hides a thread after a successful Overvi
   ]);
 });
 
-it("omits the project table and restores the scrolling queue on keyboard return", async () => {
+it("keeps idle threads out and finds the same thread at the gate after a visit", async () => {
   await page.viewport(1280, 480);
-  const alpha = project("alpha");
-  using _fixture = setup([alpha]);
+  const projects = ["alpha", "beta", "gamma", "delta", "epsilon"].map((name) => project(name));
+  using _fixture = setup(projects);
   vi.mocked(useQuietThreadShells).mockReturnValue([
-    thread(alpha, "idle", "Idle thread"),
-    ...Array.from({ length: 24 }, (_, i) => thread(alpha, `review-${i}`, `Review ${i}`, true)),
+    thread(projects[0]!, "idle", "Idle thread"),
+    ...projects.flatMap((owner) =>
+      Array.from({ length: 3 }, (_, i) =>
+        thread(owner, `${owner.title}-${i}`, `Review ${owner.title} ${i}`, true),
+      ),
+    ),
   ]);
   await using screen = await render(<AppFixture />, { router: "/" });
-  await expect.element(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect.element(screen.getByText("No threads running")).toBeVisible();
-  await expect.element(screen.getByRole("region", { name: "Projects" })).not.toBeInTheDocument();
-  await expect.element(screen.getByRole("link", { name: /Idle thread/ })).not.toBeInTheDocument();
-  const links = screen.getByRole("region", { name: "Waiting for you" }).getByRole("link");
-  expect(links.elements()).toHaveLength(24);
-  const target = links.nth(3);
-  const link = target.element();
-  const pathname = link.getAttribute("href");
-  const scroller = link.closest<HTMLElement>("main > div")!;
-  expect(getComputedStyle(scroller).scrollbarWidth).toBe("none");
-  expect(scroller.scrollHeight).toBeGreaterThan(scroller.clientHeight);
-  await act(() => {
-    scroller.scrollTop = 200;
-    scroller.dispatchEvent(new Event("scroll"));
-    (link as HTMLElement).focus({ preventScroll: true });
-  });
+  const lines = screen.getByRole("listitem", { name: /3 waiting, 0 running/ });
+  await expect.element(lines.first()).toBeVisible();
+  expect(lines.elements()).toHaveLength(5);
+  await expect.element(screen.getByText("Idle thread")).not.toBeInTheDocument();
+  await userEvent.keyboard("jjjjjjjjjjjjjj");
+  const title = currentCard().querySelector("h3")!.textContent!;
+  expect(title).toMatch(/^Review epsilon/);
+  await expect.element(screen.getByRole("heading", { name: title })).toBeInViewport();
   await userEvent.keyboard("{Enter}");
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe(pathname));
-
-  await act(() => screen.router!.history.back());
-  await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
-  expect(links.elements()).toHaveLength(24);
-  expect(target.element().closest<HTMLElement>("main > div")!.scrollTop).toBe(200);
+  await vi.waitFor(() =>
+    expect(screen.router!.state.location.pathname).toMatch(/^\/local\/epsilon-\d$/),
+  );
+  await act(() => screen.router!.navigate({ href: "/" }));
+  await expect.element(screen.getByRole("heading", { name: title })).toBeVisible();
+  expect(currentCard().querySelector("h3")!.textContent).toBe(title);
 });
 
-it("drags the Overview launcher without toggling and remembers where it was dropped", async () => {
+it("drags the Queue launcher without toggling and remembers where it was dropped", async () => {
   await page.viewport(1280, 600);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
@@ -544,7 +551,7 @@ it("drags the Overview launcher without toggling and remembers where it was drop
   vi.mocked(useQuietThreadShells).mockReturnValue([thread(alpha, "active", "Active thread")]);
 
   await using screen = await render(<AppFixture />, { router: "/local/active" });
-  const launcher = overviewButton(screen);
+  const launcher = launcherButton(screen);
   await expect.element(launcher).toBeVisible();
   const before = launcher.element().getBoundingClientRect();
   await userEvent.dragAndDrop(launcher, screen.getByRole("navigation", { name: "Project tabs" }));
@@ -566,7 +573,7 @@ it("drags the Overview launcher without toggling and remembers where it was drop
   expect(restored.top + restored.height / 2).toBeCloseTo(stored.y * innerHeight);
 });
 
-it.each(["/local/active", "/issues"])("opens Overview from %s on narrow screens", async (path) => {
+it.each(["/local/active", "/issues"])("opens Queue from %s on narrow screens", async (path) => {
   await page.viewport(390, 700);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
@@ -591,53 +598,52 @@ it.each(["/local/active", "/issues"])("opens Overview from %s on narrow screens"
   const sidebar = page.getByRole("navigation", { name: "Threads" });
   if (path === "/issues")
     await expect.element(sidebar.getByRole("button", { name: "Back" })).toBeVisible();
-  await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
-  await expect.element(screen.getByRole("heading", { name: "Overview" })).toBeVisible();
-  await expect.element(overviewButton(screen)).not.toBeInTheDocument();
+  await sidebar.getByRole("link", { name: "Queue", exact: true }).click();
+  await expect.element(screen.getByRole("heading", { name: "Queue" })).toBeVisible();
+  await expect.element(launcherButton(screen)).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "New thread", exact: true }).click();
   expect(handleNewThread).toHaveBeenCalledWith({ environmentId: local, projectId: alpha.id });
   expect(screen.router!.state.location.pathname).toBe("/");
   await toggle.click();
-  await expect.element(sidebar.getByRole("link", { name: "Overview", exact: true })).toBeVisible();
+  await expect.element(sidebar.getByRole("link", { name: "Queue", exact: true })).toBeVisible();
 });
 
-it("opens numbered waiting rows with charts shown or hidden, preserving the chart preference on return", async () => {
+it("keeps the panels on Overview and the projects on Queue, one sidebar link apart", async () => {
   await page.viewport(1280, 800);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
   vi.mocked(useQuietThreadShells).mockReturnValue([thread(alpha, "done", "Finished task", true)]);
-  await using screen = await render(<AppFixture />);
-  const charts = screen.getByRole("button", { name: "Charts" });
-  const status = screen.getByRole("heading", { name: "Thread status" });
-  const activity = screen.getByRole("heading", { name: /Thread activity/ });
-  const usage = screen.getByRole("link", { name: "Usage breakdown" });
-  await expect.element(status).toBeVisible();
-  await expect.element(activity).toBeVisible();
-  await expect.element(usage).toBeVisible();
+  await using screen = await render(<AppFixture />, { router: "/overview" });
+  const sidebar = screen.getByRole("navigation", { name: "Threads" });
   const machines = screen.getByRole("region", { name: "Machines" });
-  expect(machines.element().closest("[data-overview-charts]")).not.toBeNull();
+  const throughput = screen.getByRole("heading", { name: /^Throughput/ });
+  const waiting = screen.getByRole("listitem", { name: "alpha: 1 waiting, 0 running" });
+  await expect.element(screen.getByRole("heading", { name: "Overview", level: 1 })).toBeVisible();
+  await expect.element(throughput).toBeVisible();
+  await expect.element(screen.getByRole("heading", { name: "Active hours" })).toBeVisible();
   await expect
     .element(
       machines.getByRole("button", { name: /^Remote/ }).getByText("Offline", { exact: true }),
     )
     .toBeVisible();
-  await charts.click();
-  await expect.element(machines).not.toBeInTheDocument();
-  await expect.element(status).not.toBeInTheDocument();
-  await expect.element(usage).not.toBeInTheDocument();
+  await expect.element(waiting).not.toBeInTheDocument();
+  // No gate on screen, so its keys do nothing here.
   await userEvent.keyboard("1");
-  await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/done"));
-  await act(() => screen.router!.navigate({ href: "/" }));
-  await expect.element(charts).toHaveAttribute("aria-pressed", "false");
-  await charts.click();
-  await expect.element(status).toBeVisible();
-  await expect.element(activity).toBeVisible();
-  await expect.element(usage).toBeVisible();
+  expect(screen.router!.state.location.pathname).toBe("/overview");
+
+  await sidebar.getByRole("link", { name: "Queue, 1 waiting" }).click();
+  await expect.element(waiting).toBeVisible();
+  await expect.element(machines).not.toBeInTheDocument();
+  await expect.element(throughput).not.toBeInTheDocument();
+  await sidebar.getByRole("link", { name: "Overview", exact: true }).click();
+  await screen.getByRole("link", { name: /^Waiting for you/ }).click();
+  await expect.element(waiting).toBeVisible();
+  // A digit goes to that project; its thread is already the current one, so it opens.
   await userEvent.keyboard("1");
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/local/done"));
 });
 
-it("keeps opened completions in Waiting for you until settled and filters Overview by machine across projects", async () => {
+it("keeps opened completions in line until settled and carries the machine filter from Overview to Queue", async () => {
   await page.viewport(1280, 800);
   const alpha = project("alpha");
   const beta = project("beta", remote);
@@ -668,12 +674,10 @@ it("keeps opened completions in Waiting for you until settled and filters Overvi
   vi.mocked(useQuietThreadShells).mockImplementation(() => useThreads((state) => state.threads));
 
   await using screen = await render(<AppFixture />);
-  const waiting = screen.getByRole("region", { name: "Waiting for you" });
-  expect(waiting.getByRole("link").elements()).toHaveLength(2);
-  await expect
-    .element(waiting.getByRole("link", { name: /Finished task.*Completed/ }))
-    .toBeVisible();
-  await expect.element(waiting.getByRole("link", { name: /Remote reply/ })).toBeVisible();
+  const alphaLine = screen.getByRole("listitem", { name: /^alpha/ });
+  const betaLine = screen.getByRole("listitem", { name: /^beta/ });
+  await expect.element(alphaLine.getByText("Completed")).toBeVisible();
+  await expect.element(betaLine.getByText("Your reply needed")).toBeVisible();
 
   await act(() =>
     useThreads.setState({
@@ -685,37 +689,171 @@ it("keeps opened completions in Waiting for you until settled and filters Overvi
       ],
     }),
   );
-  expect(waiting.getByRole("link").elements()).toHaveLength(2);
-  await expect
-    .element(waiting.getByRole("link", { name: /Finished task.*Follow up/ }))
-    .toBeVisible();
-
-  await waiting.getByRole("button", { name: "Settle Finished task", exact: true }).click();
+  await expect.element(alphaLine.getByText("Follow up", { exact: true }).first()).toBeVisible();
+  await alphaLine.getByRole("button", { name: /^Settle/ }).click();
   expect(settleThread).toHaveBeenCalledWith({ environmentId: local, threadId: completedUnread.id });
-  expect(waiting.getByRole("link").elements()).toHaveLength(1);
-  await expect
-    .element(waiting.getByRole("link", { name: /Finished task/ }))
-    .not.toBeInTheDocument();
+  await expect.element(alphaLine.getByText("All clear")).toBeVisible();
+  await vi.waitFor(() =>
+    expect(currentCard().querySelector("h3")!.textContent).toBe("Remote reply"),
+  );
 
-  const machinesRegion = screen.getByRole("region", { name: "Machines" });
-  const remoteCard = machinesRegion.getByRole("button", { name: /^Remote/ });
-  const running = screen.getByRole("region", { name: "In progress" });
-  const localRun = running.getByRole("link", { name: /Alpha running/ });
-  const remoteRun = running.getByRole("link", { name: /Remote active/ });
-  await expect.element(localRun).toBeVisible();
+  const remoteCard = screen
+    .getByRole("region", { name: "Machines" })
+    .getByRole("button", { name: /^Remote/ });
+  await act(() => screen.router!.navigate({ href: "/overview" }));
   await remoteCard.click();
   await expect.element(remoteCard).toHaveAttribute("aria-pressed", "true");
-  await expect.element(localRun).not.toBeInTheDocument();
-  await expect.element(remoteRun).toBeVisible();
+  await act(() => screen.router!.navigate({ href: "/" }));
+  await expect.element(betaLine).toBeVisible();
+  await expect.element(alphaLine).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Clear machine filter: Remote" }).click();
-  await expect.element(remoteCard).toHaveAttribute("aria-pressed", "false");
-  await expect.element(localRun).toBeVisible();
-  await remoteCard.click();
-  await remoteCard.click();
-  await expect.element(localRun).toBeVisible();
+  await expect.element(alphaLine).toBeVisible();
 });
 
-it("reserves space for the machine bar across overview and chat and opens the dashboard by pointer or keyboard", async () => {
+it("works the queue from the keyboard and finishes a project before the next one", async () => {
+  await page.viewport(1280, 800);
+  const alpha = project("alpha");
+  const beta = project("beta");
+  using _fixture = setup([alpha, beta]);
+  vi.mocked(useServerConfigs).mockReturnValue(new Map([[local, {} as never]]));
+  const useThreads = create<{ threads: readonly EnvironmentThreadShell[] }>(() => ({
+    threads: [
+      thread(alpha, "a1", "Alpha one", true),
+      thread(alpha, "a2", "Alpha two", true),
+      thread(beta, "b1", "Beta one", true),
+    ],
+  }));
+  const leave = (change: Partial<EnvironmentThreadShell>) =>
+    vi.fn(async (ref: ScopedThreadRef, _until?: string) => {
+      useThreads.setState(({ threads }) => ({
+        threads: threads.map((item) => (item.id === ref.threadId ? { ...item, ...change } : item)),
+      }));
+      return { _tag: "Success" as const };
+    });
+  const settleThread = leave({ settledOverride: "settled" });
+  const snoozeThread = leave({
+    snoozedAt: "2099-01-01T00:00:00.000Z",
+    snoozedUntil: "2099-01-02T00:00:00.000Z",
+  });
+  vi.mocked(useThreadActions).mockReturnValue({ settleThread, snoozeThread } as never);
+  vi.mocked(useQuietThreadShells).mockImplementation(() => useThreads((state) => state.threads));
+
+  await using screen = await render(<AppFixture />);
+  const alphaLine = screen.getByRole("listitem", { name: /^alpha/ });
+  await expect.element(alphaLine).toBeVisible();
+  const title = () => currentCard().querySelector("h3")!.textContent;
+  const first = title();
+  await userEvent.keyboard("j");
+  const second = title();
+  expect([first, second].toSorted()).toEqual(["Alpha one", "Alpha two"]);
+  await userEvent.keyboard("j");
+  expect(title()).toBe("Beta one");
+
+  // From the last thread of a project, the ones still standing before it come first.
+  await userEvent.keyboard("k");
+  await userEvent.keyboard("e");
+  await vi.waitFor(() => expect(title()).toBe(first));
+  await userEvent.keyboard("s");
+  await expect.element(page.getByRole("menu")).toBeVisible();
+  await userEvent.keyboard("1");
+  await vi.waitFor(() => expect(snoozeThread).toHaveBeenCalledTimes(1));
+  expect(snoozeThread.mock.calls[0]![1]).toMatch(/^\d{4}-\d{2}-\d{2}T/);
+  await vi.waitFor(() => expect(title()).toBe("Beta one"));
+  await userEvent.keyboard("e");
+  await vi.waitFor(() => expect(currentCard()).toBeNull());
+  expect(settleThread).toHaveBeenCalledTimes(2);
+  expect(screen.router!.state.location.pathname).toBe("/");
+});
+
+it("answers an approval by key, but not one that just replaced another thread", async () => {
+  await page.viewport(1280, 800);
+  const alpha = project("alpha");
+  using _fixture = setup([alpha]);
+  vi.mocked(useServerConfigs).mockReturnValue(new Map([[local, {} as never]]));
+  vi.mocked(readEnvironmentScope).mockReturnValue(true);
+  const asking = { ...thread(alpha, "asking", "Run the migration"), hasPendingApprovals: true };
+  vi.mocked(useQuietThreadShells).mockReturnValue([asking]);
+  const respond = vi.fn(async () => AsyncResult.success(undefined));
+  vi.mocked(useOrchestrationCommand).mockReturnValue(respond as never);
+  const requestId = RuntimeRequestId.make("migrate");
+  const projection = makeThreadProjectionFixture();
+  vi.mocked(useEnvironmentThread).mockReturnValue({
+    ...EMPTY_ENVIRONMENT_THREAD_STATE,
+    status: "live",
+    data: Option.some({
+      ...projection,
+      thread: { ...projection.thread, id: asking.id },
+      runtimeRequests: [
+        {
+          id: requestId,
+          nodeId: NodeId.make("node"),
+          providerTurnId: null,
+          nativeRequestRef: null,
+          kind: "command",
+          status: "pending",
+          responseCapability: { type: "live", providerSessionId: ProviderSessionId.make("s") },
+          createdAt: DateTime.makeUnsafe(createdAt),
+          resolvedAt: null,
+        },
+      ],
+    }),
+  });
+  await using screen = await render(<AppFixture />);
+  await expect.element(screen.getByRole("button", { name: "Approve" })).toBeVisible();
+  using now = vi.spyOn(performance, "now");
+  const shownAt = Number(document.querySelector<HTMLElement>("[data-shown-at]")!.dataset.shownAt);
+  now.mockReturnValue(shownAt + 100);
+  await userEvent.keyboard("y");
+  expect(respond).not.toHaveBeenCalled();
+  now.mockReturnValue(shownAt + 1_000);
+  await userEvent.keyboard("y");
+  expect(respond).toHaveBeenCalledExactlyOnceWith({
+    environmentId: local,
+    input: { threadId: asking.id, requestId, decision: "accept" },
+  });
+});
+
+it("opens a thread from its card, from further down the line and while it works", async () => {
+  await page.viewport(1280, 800);
+  const alpha = project("alpha");
+  using _fixture = setup([alpha]);
+  vi.mocked(useServerConfigs).mockReturnValue(new Map([[local, {} as never]]));
+  vi.mocked(useQuietThreadShells).mockReturnValue([
+    thread(alpha, "one", "Task one", true),
+    thread(alpha, "two", "Task two", true),
+    asLaunchingThread(thread(alpha, "running", "Still working")),
+  ]);
+  await using screen = await render(<AppFixture />);
+  const line = screen.getByRole("listitem", { name: "alpha: 2 waiting, 1 running" });
+  await expect.element(line).toBeVisible();
+  const opens = async (press: () => Promise<void>) => {
+    await press();
+    await vi.waitFor(() => expect(screen.router!.state.location.pathname).not.toBe("/"));
+    const { pathname } = screen.router!.state.location;
+    await act(() => screen.router!.navigate({ href: "/" }));
+    await expect.element(line).toBeVisible();
+    return pathname;
+  };
+  const front = currentCard().querySelector("h3")!.textContent!;
+  const behind = front === "Task one" ? "Task two" : "Task one";
+  const pathOf = (title: string) => title.replace("Task ", "/local/");
+  // The card's empty space, away from the title.
+  const box = page.elementLocator(currentCard());
+  expect(await opens(() => box.click({ position: { x: 6, y: 6 } }))).toBe(pathOf(front));
+  expect(await opens(() => line.getByRole("link", { name: behind }).click())).toBe(pathOf(behind));
+  // Back from there, the keys act on it, ready to settle it.
+  await vi.waitFor(() => expect(currentCard().querySelector("h3")!.textContent).toBe(behind));
+  expect(
+    await opens(() =>
+      line
+        .getByRole("link", { name: /^Still working/ })
+        .first()
+        .click(),
+    ),
+  ).toBe("/local/running");
+});
+
+it("reserves space for the machine bar across Queue and chat and opens the dashboard by pointer or keyboard", async () => {
   await page.viewport(1280, 480);
   const alpha = project("alpha");
   using _fixture = setup([alpha]);
@@ -726,10 +864,10 @@ it("reserves space for the machine bar across overview and chat and opens the da
   const studioStatus = screen.getByRole("button", { name: "Machine status: Studio" });
   const remoteStatus = screen.getByRole("button", { name: "Machine status: Remote" });
   const tabs = screen.getByRole("navigation", { name: "Project tabs" });
-  const overview = overviewButton(screen, "Overview, 1 waiting");
+  const launcher = launcherButton(screen, "Queue, 1 waiting");
   const dashboard = page.getByRole("dialog", { name: "Machines" });
 
-  await expect.element(overview).not.toBeInTheDocument();
+  await expect.element(launcher).not.toBeInTheDocument();
   await expect.element(studioStatus).toBeVisible();
   await expect.element(remoteStatus).toBeVisible();
   expect(studioStatus.element().closest("footer")).toBe(remoteStatus.element().closest("footer"));
@@ -758,9 +896,9 @@ it("reserves space for the machine bar across overview and chat and opens the da
   await expect.element(dashboard).not.toBeInTheDocument();
   await screen.getByRole("button", { name: "Clear machine filter: Studio" }).click();
 
-  await screen.getByRole("link", { name: /Review plan/ }).click();
+  await screen.getByRole("link", { name: "Review plan" }).click();
   await expect.element(studioStatus).toBeVisible();
-  await expect.element(overview).toBeVisible();
+  await expect.element(launcher).toBeVisible();
   const alphaTab = tabs.getByRole("button", { name: "alpha, 1 waiting" });
   await expect.element(alphaTab).toHaveAttribute("aria-pressed", "false");
   await alphaTab.click();
@@ -778,10 +916,10 @@ it("reserves space for the machine bar across overview and chat and opens the da
   await expect.element(settings).toBeVisible();
   const statusTop = studioStatus.element().getBoundingClientRect().top;
   expect(sidebar.element().getBoundingClientRect().bottom).toBeLessThanOrEqual(statusTop);
-  await overview.click();
-  await expect.element(overview).not.toBeInTheDocument();
+  await launcher.click();
+  await expect.element(launcher).not.toBeInTheDocument();
   expect(
-    screen.getByRole("region", { name: "Overview" }).element().getBoundingClientRect().bottom,
+    screen.getByRole("region", { name: "Queue" }).element().getBoundingClientRect().bottom,
   ).toBeLessThanOrEqual(statusTop);
   await settings.click();
   await vi.waitFor(() => expect(screen.router!.state.location.pathname).toBe("/settings"));
@@ -956,7 +1094,7 @@ it("shows the same online readings in both views after a host resource read fail
     };
   });
 
-  await using screen = await render(<AppFixture />);
+  await using screen = await render(<AppFixture />, { router: "/overview" });
   const status = screen.getByRole("button", { name: "Machine status: Studio" });
   const chartMachine = screen
     .getByRole("region", { name: "Machines" })

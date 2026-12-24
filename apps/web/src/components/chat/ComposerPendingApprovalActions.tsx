@@ -10,6 +10,7 @@ import { msg, useGT, useMessages } from "gt-react";
 import { memo } from "react";
 import { EllipsisIcon, TriangleAlertIcon } from "lucide-react";
 import { Button } from "../ui/button";
+import { Kbd } from "../ui/kbd";
 import { Menu, MenuItem, MenuPopup, MenuTrigger } from "../ui/menu";
 import { composerFloatingLayerProps } from "./composerEventScope";
 import { SharedTooltipTrigger } from "../ui/shared-tooltip";
@@ -23,6 +24,9 @@ interface ComposerPendingApprovalActionsProps {
   canRespond: boolean;
   disabled?: boolean;
   options?: ReadonlyArray<ProviderApprovalOption> | undefined;
+  dense?: boolean;
+  /** Keys the host listens for, shown on the two main answers. */
+  shortcuts?: { readonly accept: string; readonly decline: string } | undefined;
   onRespondToApproval: (
     requestId: RuntimeRequestId,
     decision: ProviderApprovalDecision,
@@ -52,6 +56,8 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   canRespond,
   disabled = false,
   options: providerOptions,
+  dense = false,
+  shortcuts,
   onRespondToApproval,
 }: ComposerPendingApprovalActionsProps) {
   const gt = useGT();
@@ -74,7 +80,14 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
   return (
     <>
       {primaryOptions.map((option) => {
+        const shortcut =
+          option.decision === "accept"
+            ? shortcuts?.accept
+            : option.decision === "decline"
+              ? shortcuts?.decline
+              : undefined;
         const buttonProps = {
+          "aria-keyshortcuts": shortcut,
           disabled: disabled || isResponding || !canRespond,
           "aria-description": option.warning,
           onClick: () => {
@@ -87,13 +100,18 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <>
             {option.warning ? <TriangleAlertIcon className="size-3 shrink-0" /> : null}
             <span>{option.label}</span>
+            {shortcut ? (
+              <Kbd aria-hidden variant="button">
+                {shortcut}
+              </Kbd>
+            ) : null}
           </>
         );
         const button = (
           <Button
             key={option.decision}
             {...buttonProps}
-            size="sm-multiline"
+            size={dense ? "xs-multiline" : "sm-multiline"}
             variant={option.decision === "accept" ? "default" : "outline"}
           >
             {content}
@@ -110,7 +128,11 @@ export const ComposerPendingApprovalActions = memo(function ComposerPendingAppro
           <MenuTrigger
             disabled={disabled || isResponding || !canRespond}
             render={
-              <Button size="icon-sm" variant="outline" aria-label={gt`More approval options`} />
+              <Button
+                size={dense ? "icon-xs" : "icon-sm"}
+                variant="outline"
+                aria-label={gt`More approval options`}
+              />
             }
           >
             <EllipsisIcon />

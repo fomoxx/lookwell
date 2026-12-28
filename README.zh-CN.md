@@ -7,7 +7,7 @@
 <p align="center">同时在多台机器上跑十几个编码 agent 时用的指挥台。</p>
 
 <p align="center">
-  <a href="./README.md">English</a>
+  <a href="https://fomoxx.com/apps/lookwell/">产品页</a> · <a href="./README.md">English</a>
 </p>
 
 > [!IMPORTANT]

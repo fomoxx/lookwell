@@ -7,7 +7,7 @@
 <p align="center">A command deck for running a dozen coding agents across several machines.</p>
 
 <p align="center">
-  <a href="./README.zh-CN.md">简体中文</a>
+  <a href="https://fomoxx.com/en/apps/lookwell/">Website</a> · <a href="./README.zh-CN.md">简体中文</a>
 </p>
 
 > [!IMPORTANT]

@@ -1,4 +1,5 @@
-import { DEFAULT_CLIENT_SETTINGS, EnvironmentId, ProjectId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
 import { compileResolvedKeybindingsConfig } from "@t3tools/shared/keybindings";
 import type { AnyRouter } from "@tanstack/react-router";
 import { describe, expect, it, vi } from "vite-plus/test";
@@ -15,7 +16,7 @@ import * as entities from "../state/entities";
 import { overviewKeybindingAtom, overviewShortcutConflicts } from "../state/overviewKeybindings";
 import * as projectsState from "../state/projects";
 import { primaryServerKeybindingsAtom } from "../state/server";
-import { Atom } from "effect/reactivity";
+import * as Atom from "effect/reactivity/Atom";
 import type { Project } from "../types";
 import { installChatRouteCommands } from "./chatRouteCommands";
 import * as dispatcher from "./dispatcher";

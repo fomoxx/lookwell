@@ -1,5 +1,5 @@
 import { Link } from "@tanstack/react-router";
-import type { UsageProviderKind } from "@t3tools/contracts";
+import type { UsageProviderKind } from "@t3tools/contracts/usage";
 import { formatTokens, formatUsd } from "@t3tools/shared/usageFormat";
 import { useGT, useLocale } from "gt-react";
 import { ArrowUpRightIcon, InfoIcon } from "lucide-react";

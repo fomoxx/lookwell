@@ -2,7 +2,8 @@ import {
   fullAccessOverrideExplanation,
   PUSH_HOOKS_APPROVAL_QUESTION,
 } from "@t3tools/client-runtime/state/thread-requests";
-import type { EnvironmentId, ProviderApprovalDecision, RuntimeRequestId } from "@t3tools/contracts";
+import type { EnvironmentId, RuntimeRequestId } from "@t3tools/contracts/baseSchemas";
+import type { ProviderApprovalDecision } from "@t3tools/contracts/providerPolicy";
 import { T, useMessages } from "gt-react";
 import { useState, type ReactNode } from "react";
 

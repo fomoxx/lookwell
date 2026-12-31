@@ -10,21 +10,15 @@ import {
   hiddenThreadKeys,
   NO_HIDDEN_THREADS,
 } from "@t3tools/client-runtime/state/threads";
-import {
-  AuthDiagnosticsReadScope,
-  EnvironmentId,
-  NodeId,
-  ProjectId,
-  ProviderSessionId,
-  RunId,
-  RuntimeRequestId,
-  ThreadId,
-  type ResourceTelemetryHistory,
-  type ScopedThreadRef,
-} from "@t3tools/contracts";
+import { AuthDiagnosticsReadScope } from "@t3tools/contracts/auth";
+import { EnvironmentId, NodeId, ProjectId, ProviderSessionId, RunId, RuntimeRequestId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import type { ResourceTelemetryHistory } from "@t3tools/contracts/resourceTelemetry";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as DateTime from "effect/DateTime";
 import * as Option from "effect/Option";
-import { AsyncResult, Atom, AtomRegistry } from "effect/reactivity";
+import * as AsyncResult from "effect/reactivity/AsyncResult";
+import * as Atom from "effect/reactivity/Atom";
+import * as AtomRegistry from "effect/reactivity/AtomRegistry";
 import type { ReactNode } from "react";
 import { expect, it, vi } from "vite-plus/test";
 import { commands, page, userEvent } from "vite-plus/test/browser";

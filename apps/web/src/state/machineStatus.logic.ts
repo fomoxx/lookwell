@@ -1,5 +1,4 @@
-import type { HostResourcesSnapshot } from "@t3tools/contracts";
-
+import type { HostResourcesSnapshot } from "@t3tools/contracts/resourceTelemetry";
 const MACHINE_SAMPLE_LIMIT = 60;
 export const MACHINE_HEARTBEAT_LIMIT = 60;
 const MINUTE_MS = 60_000;

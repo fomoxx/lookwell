@@ -1,5 +1,5 @@
 import { selectProjectGroupingSettings } from "@t3tools/client-runtime/state/project-grouping";
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { createContext, use, useEffect, useState, type ReactNode } from "react";
 
 import {

@@ -1,5 +1,5 @@
 import { describe, expect, it } from "vite-plus/test";
-import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
 import { NO_HIDDEN_THREADS } from "@t3tools/client-runtime/state/threads";

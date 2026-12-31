@@ -1,6 +1,6 @@
 import { useRouter, type AnyRouter } from "@tanstack/react-router";
 import { threadKey } from "@t3tools/client-runtime/state/entities";
-import { ScopedThreadRef } from "@t3tools/contracts";
+import { ScopedThreadRef } from "@t3tools/contracts/environment";
 import * as Schema from "effect/Schema";
 import { useLayoutEffect } from "react";
 

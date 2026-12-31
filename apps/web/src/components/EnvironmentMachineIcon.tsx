@@ -1,5 +1,4 @@
-import type { EnvironmentMachineKind } from "@t3tools/contracts";
-import { msg, type Msg } from "gt-react";
+import type { EnvironmentMachineKind } from "@t3tools/contracts/environment";
 import type { LucideProps } from "lucide-react";
 import type { FunctionComponent, ReactNode, SVGProps } from "react";
 
@@ -93,16 +92,6 @@ const ICON_BY_KIND: Record<EnvironmentMachineKind, FunctionComponent<LucideProps
   laptop: LaptopGlyph,
   "mac-mini": MiniGlyph,
   "mac-studio": WorkstationGlyph,
-};
-
-export const ENVIRONMENT_MACHINE_KIND_LABELS: Record<EnvironmentMachineKind, string | Msg> = {
-  server: msg("Server"),
-  cloud: msg("Cloud VM"),
-  linux: msg("Linux/WSL"),
-  desktop: msg({ context: "machine type" })`Desktop`,
-  laptop: msg("Laptop"),
-  "mac-mini": msg("Mini PC"),
-  "mac-studio": msg("Workstation"),
 };
 
 export function environmentMachineIcon(

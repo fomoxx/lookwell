@@ -1,4 +1,4 @@
-import { ProviderDriverKind } from "@t3tools/contracts";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { formatModelSlugName } from "@t3tools/shared/model";
 
 import { cn } from "../../lib/utils";

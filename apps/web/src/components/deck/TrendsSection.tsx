@@ -1,4 +1,4 @@
-import type { EnvironmentId } from "@t3tools/contracts";
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import { enumerateDays, enumerateHourStarts, makeWindow } from "@t3tools/shared/usageFormat";
 import { useGT, useMessages } from "gt-react";
 import { useId, useState } from "react";

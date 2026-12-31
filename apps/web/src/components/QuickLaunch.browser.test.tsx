@@ -4,14 +4,10 @@ import {
   deriveLogicalProjectKeyFromSettings,
   selectProjectGroupingSettings,
 } from "@t3tools/client-runtime/state/project-grouping";
-import {
-  DEFAULT_CLIENT_SETTINGS,
-  EnvironmentId,
-  ORCHESTRATION_V2_WS_METHODS,
-  ProjectId,
-  WS_METHODS,
-  type OrchestrationV2ThreadLaunchInput,
-} from "@t3tools/contracts";
+import { DEFAULT_CLIENT_SETTINGS } from "@t3tools/contracts/settings";
+import { EnvironmentId, ProjectId } from "@t3tools/contracts/baseSchemas";
+import { ORCHESTRATION_V2_WS_METHODS, type OrchestrationV2ThreadLaunchInput } from "@t3tools/contracts/orchestrationV2";
+import { WS_METHODS } from "@t3tools/contracts/rpc";
 import type * as Context from "effect/Context";
 import * as Effect from "effect/Effect";
 import { expect, it, vi } from "vite-plus/test";

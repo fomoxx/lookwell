@@ -1,6 +1,7 @@
 import { scopeThreadRef, scopedThreadKey } from "@t3tools/client-runtime/environment";
 import { asLaunchingThread } from "@t3tools/client-runtime/state/thread-inbox";
-import { EnvironmentId, ProjectId, ProviderDriverKind, RunId, ThreadId } from "@t3tools/contracts";
+import { EnvironmentId, ProjectId, RunId, ThreadId } from "@t3tools/contracts/baseSchemas";
+import { ProviderDriverKind } from "@t3tools/contracts/providerInstance";
 import { collectLimitPools, type LimitAccount } from "@t3tools/shared/usageLimits";
 import { expect, it } from "vite-plus/test";
 

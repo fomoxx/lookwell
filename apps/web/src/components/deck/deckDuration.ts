@@ -1,7 +1,7 @@
 import { formatWorkingDurationLabel } from "@t3tools/client-runtime/state/models";
 
 import type { MessageResolver } from "../../i18n/messages";
-import { formatRelativeElapsed } from "../../timestampFormat";
+import { formatRelativeElapsed } from "@t3tools/client-runtime/relative-time";
 
 /** Durations as the deck prints them: "<1m", "34m", "2h 5m", then whole days. */
 export function deckDuration(ms: number, m: MessageResolver) {

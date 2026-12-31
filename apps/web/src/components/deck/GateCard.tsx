@@ -1,3 +1,5 @@
+import { selectPendingRequests } from "../chat/threadSelections";
+import { useThreadStructureValue } from "../../state/entities";
 import * as Option from "effect/Option";
 import { useGT, useMessages } from "gt-react";
 import { AlarmClockIcon, CheckIcon, ClockIcon } from "lucide-react";
@@ -140,6 +142,7 @@ function Ask({
   const { thread, environmentId, ref } = entry;
   const { data, error } = useEnvironmentThread(environmentId, thread.id);
   const projection = Option.getOrNull(data);
+  const pendingRequests = useThreadStructureValue(ref, selectPendingRequests);
   const setPrompt = useComposerDraftStore((state) => state.setPrompt);
   const composerRef = useRef<ChatComposerHandle | null>(null);
   const promptRef = useRef("");
@@ -147,6 +150,7 @@ function Ask({
     environmentId,
     activeThreadId: thread.id,
     serverProjection: projection,
+    pendingRequests,
     supportsQuestionAttachments: false,
     composerDraftTarget: ref,
     setComposerDraftPrompt: setPrompt,

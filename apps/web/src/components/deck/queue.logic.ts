@@ -1,7 +1,6 @@
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
-import type { EnvironmentId } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
 import type { SidebarProjectSnapshot } from "../../sidebarProjectGrouping";
 import { type OverviewRows, overviewWaitKind } from "../ProjectOverview.logic";
 

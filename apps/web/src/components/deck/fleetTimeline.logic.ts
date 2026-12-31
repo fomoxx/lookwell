@@ -4,8 +4,8 @@ import { threadRuntimeIsActive } from "@t3tools/client-runtime/state/models";
 import type { EnvironmentThreadShell } from "@t3tools/client-runtime/state/shell";
 import { filterVisibleThreadListThreads } from "@t3tools/client-runtime/state/thread-list";
 import { isIndefiniteSnooze } from "@t3tools/client-runtime/state/thread-settled";
-import type { EnvironmentId, ScopedThreadRef } from "@t3tools/contracts";
-
+import type { EnvironmentId } from "@t3tools/contracts/baseSchemas";
+import type { ScopedThreadRef } from "@t3tools/contracts/environment";
 import {
   OVERVIEW_QUIET_AFTER_MS,
   overviewLastSignal,
